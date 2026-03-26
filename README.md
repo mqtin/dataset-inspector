@@ -1,5 +1,23 @@
 # dataset-inspector
 
+![Author](https://img.shields.io/badge/author-mqtin-orange)
+
+![Issues](https://img.shields.io/github/issues/mqtin/dataset-inspector)
+![PRs](https://img.shields.io/github/issues-pr/mqtin/dataset-inspector)
+
+![Forks](https://img.shields.io/github/forks/mqtin/dataset-inspector)
+![Stars](https://img.shields.io/github/stars/mqtin/dataset-inspector?style=social)
+
+![Last commit](https://img.shields.io/github/last-commit/mqtin/dataset-inspector)
+![Repo size](https://img.shields.io/github/repo-size/mqtin/dataset-inspector)
+
+![PyPI](https://img.shields.io/pypi/v/dataset-inspector)
+![Python versions](https://img.shields.io/pypi/pyversions/dataset-inspector)
+![Wheel](https://img.shields.io/pypi/wheel/dataset-inspector)
+![License](https://img.shields.io/pypi/l/dataset-inspector)
+
+
+
 A lightweight CLI tool to quickly analyze CSV datasets and detect common issues before training ML models.
 
 ## Features
@@ -15,7 +33,7 @@ A lightweight CLI tool to quickly analyze CSV datasets and detect common issues 
 ## Installation
 
 ```bash
-pip install -r requirements.txt
+pip install dataset-inspector
 ```
 
 ## Quick start
