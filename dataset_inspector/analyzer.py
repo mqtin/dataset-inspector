@@ -53,6 +53,7 @@ class AnalysisResult:
     basic_stats: list[ColumnStats] = field(default_factory=list)
     missing: list[MissingInfo] = field(default_factory=list)
     duplicate_row_count: int = 0
+    duplicate_pairs: list[tuple[int, int]] = field(default_factory=list)
     class_imbalance: dict[str, dict[str, Any]] | None = None
     anomalies: list[AnomalyInfo] = field(default_factory=list)
 
@@ -65,6 +66,7 @@ class AnalysisResult:
             "basic_stats": [vars(s) for s in self.basic_stats],
             "missing": [vars(m) for m in self.missing],
             "duplicate_row_count": self.duplicate_row_count,
+            "duplicate_pairs": self.duplicate_pairs,
             "class_imbalance": self.class_imbalance,
             "anomalies": [
                 {**vars(a), "row_indices": a.row_indices[:20]}  # cap for readability
@@ -118,9 +120,17 @@ def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
     return result
 
 
-def detect_duplicates(df: pd.DataFrame) -> int:
-    """Return the number of fully duplicated rows."""
-    return int(df.duplicated().sum())
+def detect_duplicates(df: pd.DataFrame) -> tuple[int, list[tuple[int, int]]]:
+    """Return the count of duplicated rows and the (original, duplicate) index pairs."""
+    pairs: list[tuple[int, int]] = []
+    seen: dict[int, int] = {}  # hash -> first-seen positional index
+    for pos, row_hash in enumerate(pd.util.hash_pandas_object(df, index=False)):
+        h = int(row_hash)
+        if h in seen:
+            pairs.append((seen[h], pos))
+        else:
+            seen[h] = pos
+    return len(pairs), pairs
 
 
 def detect_class_imbalance(
@@ -200,12 +210,14 @@ def analyze(
 ) -> AnalysisResult:
     """Run the full analysis pipeline on *df* and return an ``AnalysisResult``."""
     logger.info("Starting analysis …")
+    dup_count, dup_pairs = detect_duplicates(df)
     return AnalysisResult(
         shape=df.shape,
         dtypes={c: str(d) for c, d in df.dtypes.items()},
         basic_stats=compute_basic_stats(df),
         missing=detect_missing(df),
-        duplicate_row_count=detect_duplicates(df),
+        duplicate_row_count=dup_count,
+        duplicate_pairs=dup_pairs,
         class_imbalance=detect_class_imbalance(df, target=target),
         anomalies=detect_anomalies(df, method=anomaly_method),
     )

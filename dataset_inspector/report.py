@@ -69,7 +69,9 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     # --- Duplicates ---
     p(_header("Duplicate Rows"))
     if result.duplicate_row_count:
-        p(f"  {YELLOW}{result.duplicate_row_count} duplicate row(s) found.{RESET}")
+        p(f"  {YELLOW}{result.duplicate_row_count} duplicate row(s) found:{RESET}")
+        for orig, dup in result.duplicate_pairs:
+            p(f"    row {dup} is a duplicate of row {orig}")
     else:
         p(f"  {GREEN}No duplicate rows.{RESET}")
 
