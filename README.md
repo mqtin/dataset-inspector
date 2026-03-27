@@ -2,11 +2,7 @@
 
 ![Author](https://img.shields.io/badge/author-mqtin-orange)
 
-![Issues](https://img.shields.io/github/issues/mqtin/dataset-inspector)
-![PRs](https://img.shields.io/github/issues-pr/mqtin/dataset-inspector)
-
-![Forks](https://img.shields.io/github/forks/mqtin/dataset-inspector)
-![Stars](https://img.shields.io/github/stars/mqtin/dataset-inspector?style=social)
+[![PyPI Downloads](https://static.pepy.tech/personalized-badge/dataset-inspector?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/dataset-inspector)
 
 ![Last commit](https://img.shields.io/github/last-commit/mqtin/dataset-inspector)
 ![Repo size](https://img.shields.io/github/repo-size/mqtin/dataset-inspector)
@@ -14,7 +10,6 @@
 ![PyPI](https://img.shields.io/pypi/v/dataset-inspector)
 ![Python versions](https://img.shields.io/pypi/pyversions/dataset-inspector)
 ![Wheel](https://img.shields.io/pypi/wheel/dataset-inspector)
-![License](https://img.shields.io/pypi/l/dataset-inspector)
 
 
 
@@ -64,4 +59,55 @@ dataset_inspector/
 └── utils.py         # logging helpers
 examples/
 └── sample.csv       # small demo dataset
+```
+
+## Example with IRIS dataset
+
+Under is the output 
+
+```bash
+════════════════════════════════════════════════════════════
+  Dataset Inspector – Analysis Report
+════════════════════════════════════════════════════════════
+
+Dataset Overview
+────────────────────────────────────────────────────────────
+  Rows   : 150
+  Columns: 5
+  Column types:
+    • sepal.length: float64
+    • sepal.width: float64
+    • petal.length: float64
+    • petal.width: float64
+    • variety: str
+
+Basic Statistics (numeric columns)
+────────────────────────────────────────────────────────────
+  sepal.length
+    mean=5.8433  std=0.8281  min=4.3000  max=7.9000  median=5.8000
+  sepal.width
+    mean=3.0573  std=0.4359  min=2.0000  max=4.4000  median=3.0000
+  petal.length
+    mean=3.7580  std=1.7653  min=1.0000  max=6.9000  median=4.3500
+  petal.width
+    mean=1.1993  std=0.7622  min=0.1000  max=2.5000  median=1.3000
+
+Missing Values
+────────────────────────────────────────────────────────────
+  No missing values detected.
+
+Duplicate Rows
+────────────────────────────────────────────────────────────
+  1 duplicate row(s) found:
+    row 142 is a duplicate of row 101
+
+Class Imbalance
+────────────────────────────────────────────────────────────
+  No class imbalance detected.
+
+Anomalies
+────────────────────────────────────────────────────────────
+  sepal.width: 4 outlier(s) [iqr] – rows [15, 32, 33, 60]
+
+════════════════════════════════════════════════════════════
 ```
