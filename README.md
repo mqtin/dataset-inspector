@@ -71,16 +71,16 @@ examples/
 
 ## Example with IRIS dataset
 
-Under is the output 
+Output of `dataset-inspector --input iris.csv`:
 
-```bash
+```text
 ════════════════════════════════════════════════════════════
   Dataset Inspector – Analysis Report
 ════════════════════════════════════════════════════════════
 
 Dataset Overview
 ────────────────────────────────────────────────────────────
-  Rows   : 150
+  Rows   : 150  (row numbers below are 0-based, header excluded)
   Columns: 5
   Column types:
     • sepal.length: float64
@@ -92,13 +92,17 @@ Dataset Overview
 Basic Statistics (numeric columns)
 ────────────────────────────────────────────────────────────
   sepal.length
-    mean=5.8433  std=0.8281  min=4.3000  max=7.9000  median=5.8000
+    mean=5.8433  std=0.8281  min=4.3000  max=7.9000
+    q25=5.1000  median=5.8000  q75=6.4000
   sepal.width
-    mean=3.0573  std=0.4359  min=2.0000  max=4.4000  median=3.0000
+    mean=3.0573  std=0.4359  min=2.0000  max=4.4000
+    q25=2.8000  median=3.0000  q75=3.3000
   petal.length
-    mean=3.7580  std=1.7653  min=1.0000  max=6.9000  median=4.3500
+    mean=3.7580  std=1.7653  min=1.0000  max=6.9000
+    q25=1.6000  median=4.3500  q75=5.1000
   petal.width
-    mean=1.1993  std=0.7622  min=0.1000  max=2.5000  median=1.3000
+    mean=1.1993  std=0.7622  min=0.1000  max=2.5000
+    q25=0.3000  median=1.3000  q75=1.8000
 
 Missing Values
 ────────────────────────────────────────────────────────────
