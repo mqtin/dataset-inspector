@@ -1,0 +1,40 @@
+# Contributing
+
+## Branches
+
+| Branch | Role |
+|---|---|
+| `dev` | Integration branch. All development is merged here. |
+| `main` | Release branch. **Every push to `main` publishes a new version to PyPI.** |
+| `feat/*`, `fix/*`, … | Short-lived branches created from `dev`. |
+
+```
+feat/xxx ──PR──▶ dev ──PR (release)──▶ main ──▶ PyPI + tag vX.Y.Z
+```
+
+## Day-to-day development
+
+```bash
+git switch dev && git pull
+git switch -c feat/my-feature
+# ... code ...
+pip install -e ".[dev]"
+ruff check . && ruff format --check . && pytest
+git push -u origin feat/my-feature
+gh pr create --base dev
+```
+
+CI (`.github/workflows/ci.yml`) runs lint, tests (Python 3.9 to 3.13, plus Windows and macOS) and a
+package build on every PR to `dev`/`main` and every push to `dev`.
+
+## Releasing
+
+1. On `dev`, bump `__version__` in `dataset_inspector/__init__.py`.
+2. Open a PR `dev` → `main` and merge it once CI is green.
+3. `.github/workflows/release.yml` then:
+   - runs the full CI again,
+   - fails if the version already exists as a git tag or on PyPI (forgotten bump),
+   - builds and publishes to PyPI via trusted publishing (no token stored in the repo),
+   - creates the `vX.Y.Z` tag and a GitHub release with the built files.
+
+Never push directly to `main` for anything other than a release.
