@@ -62,10 +62,8 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
         p(_header("Basic Statistics (numeric columns)"))
         for s in result.basic_stats:
             p(f"  {BOLD}{s.name}{RESET}")
-            p(
-                f"    mean={s.mean:.4f}  std={s.std:.4f}  "
-                f"min={s.min:.4f}  max={s.max:.4f}  median={s.median:.4f}"
-            )
+            p(f"    mean={s.mean:.4f}  std={s.std:.4f}  min={s.min:.4f}  max={s.max:.4f}")
+            p(f"    q25={s.q25:.4f}  median={s.median:.4f}  q75={s.q75:.4f}")
 
     # --- Missing values ---
     p(_header("Missing Values"))

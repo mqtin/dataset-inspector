@@ -51,3 +51,13 @@ def test_terminal_report_caps_duplicate_list():
     assert "499 duplicate row(s) found" in out
     assert out.count("is a duplicate of row") == MAX_LISTED
     assert f"… and {499 - MAX_LISTED} more" in out
+
+
+def test_terminal_report_shows_quartiles():
+    import io
+
+    from dataset_inspector.report import print_report
+
+    buf = io.StringIO()
+    print_report(analyze(pd.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 5.0]})), file=buf)
+    assert "q25=2.0000  median=3.0000  q75=4.0000" in buf.getvalue()
