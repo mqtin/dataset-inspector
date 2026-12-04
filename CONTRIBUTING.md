@@ -24,7 +24,7 @@ git push -u origin feat/my-feature
 gh pr create --base dev
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, tests (Python 3.9 to 3.13, plus Windows and macOS) and a
+CI (`.github/workflows/ci.yml`) runs lint, tests (Python 3.10 to 3.14, plus Windows and macOS) and a
 package build on every PR to `dev`/`main` and every push to `dev`.
 
 ## Releasing
