@@ -1,0 +1,212 @@
+import pandas as pd
+import pytest
+
+from dataset_inspector.analyzer import (
+    analyze,
+    compute_basic_stats,
+    detect_anomalies,
+    detect_class_imbalance,
+    detect_duplicates,
+    detect_id_columns,
+    detect_missing,
+)
+
+
+def test_basic_stats_only_numeric_columns(df):
+    stats = {s.name: s for s in compute_basic_stats(df)}
+    assert set(stats) == {"num", "with_nan"}
+    assert stats["num"].min == 1.0
+    assert stats["num"].max == 100.0
+    assert stats["num"].median == pytest.approx(5.5)
+
+
+def test_detect_missing(df):
+    missing = detect_missing(df)
+    assert len(missing) == 1
+    assert missing[0].column == "with_nan"
+    assert missing[0].count == 2
+    assert missing[0].percentage == 20.0
+
+
+def test_detect_duplicates():
+    data = pd.DataFrame({"a": [1, 2, 1, 3, 1], "b": ["x", "y", "x", "z", "x"]})
+    count, pairs = detect_duplicates(data)
+    assert count == 2
+    assert pairs == [(0, 2), (0, 4)]
+
+
+def test_no_duplicates(df):
+    assert detect_duplicates(df) == (0, [])
+
+
+def test_class_imbalance_auto_detects_categorical(df):
+    result = detect_class_imbalance(df)
+    assert result is not None
+    assert result["cat"]["minority_majority_ratio"] == pytest.approx(1 / 9, abs=1e-4)
+
+
+def test_class_imbalance_balanced_returns_none():
+    data = pd.DataFrame({"y": ["a", "b"] * 10})
+    assert detect_class_imbalance(data, target="y") is None
+
+
+def test_anomalies_iqr(df):
+    anomalies = {a.column: a for a in detect_anomalies(df, method="iqr")}
+    assert anomalies["num"].row_indices == [9]
+
+
+def test_anomalies_zscore():
+    data = pd.DataFrame({"v": [0.0, 1.0] * 25 + [100.0]})
+    anomalies = detect_anomalies(data, method="zscore")
+    assert anomalies[0].row_indices == [50]
+
+
+def test_anomalies_unknown_method(df):
+    with pytest.raises(ValueError):
+        detect_anomalies(df, method="nope")
+
+
+def test_analyze_to_dict_roundtrip(df):
+    d = analyze(df).to_dict()
+    assert d["shape"] == [10, 3]
+    assert set(d) >= {"basic_stats", "missing", "duplicate_pairs", "anomalies"}
+
+
+def test_class_imbalance_detects_string_dtype_columns():
+    data = pd.DataFrame({"c": pd.Series(["a"] * 9 + ["b"], dtype="string")})
+    result = detect_class_imbalance(data)
+    assert result is not None and "c" in result
+
+
+def test_duplicates_treat_nan_as_equal():
+    data = pd.DataFrame({"a": [1.0, None, None], "b": ["x", "y", "y"]})
+    assert detect_duplicates(data) == (1, [(1, 2)])
+
+
+def test_duplicates_are_exact_not_hash_based(monkeypatch):
+    # Force every row to hash to the same value: distinct rows must not be paired.
+    monkeypatch.setattr(
+        pd.util, "hash_pandas_object", lambda df, index=False: pd.Series([0] * len(df))
+    )
+    data = pd.DataFrame({"a": [1, 2, 3]})
+    assert detect_duplicates(data) == (0, [])
+
+
+def test_duplicates_empty_dataframe():
+    assert detect_duplicates(pd.DataFrame()) == (0, [])
+
+
+@pytest.mark.parametrize("name", ["id", "ID", "user_id", "userId", "order-id", "Unnamed: 0"])
+def test_detect_id_columns_by_name(name):
+    data = pd.DataFrame({name: [1, 2, 3], "x": [1, 1, 1]})
+    assert detect_id_columns(data) == [name]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [[1, 1, 2], [1, None, 3], [0.5, 1.5, 2.5]],
+    ids=["not-unique", "has-null", "float"],
+)
+def test_detect_id_columns_requires_unique_int_or_text(values):
+    assert detect_id_columns(pd.DataFrame({"id": values})) == []
+
+
+@pytest.mark.parametrize("name", ["paid", "valid", "width", "x"])
+def test_detect_id_columns_ignores_regular_names(name):
+    assert detect_id_columns(pd.DataFrame({name: [1, 2, 3]})) == []
+
+
+def test_analyze_ignores_id_column_for_duplicates():
+    data = pd.DataFrame({"id": [1, 2, 3], "a": [5, 5, 6], "b": ["x", "x", "y"]})
+    result = analyze(data)
+    assert result.ignored_columns == {"id": "id-like"}
+    assert result.duplicate_pairs == [(0, 1)]
+    assert "id" not in {s.name for s in result.basic_stats}
+
+
+def test_analyze_keep_id_columns():
+    data = pd.DataFrame({"id": [1, 2, 3], "a": [5, 5, 6]})
+    result = analyze(data, auto_ignore_ids=False)
+    assert result.ignored_columns == {}
+    assert result.duplicate_row_count == 0
+
+
+def test_analyze_user_ignore_cols():
+    data = pd.DataFrame({"ts": [1, 2], "a": [5, 5]})
+    result = analyze(data, ignore_cols=["ts"])
+    assert result.ignored_columns == {"ts": "user"}
+    assert result.duplicate_pairs == [(0, 1)]
+
+
+def test_analyze_unknown_ignore_col_raises():
+    with pytest.raises(ValueError, match="nope"):
+        analyze(pd.DataFrame({"a": [1]}), ignore_cols=["nope"])
+
+
+@pytest.mark.parametrize("method", ["iqr", "zscore"])
+def test_anomalies_skip_binary_columns(method):
+    data = pd.DataFrame({"flag": [0] * 95 + [1] * 5, "b": [False] * 95 + [True] * 5})
+    assert detect_anomalies(data, method=method) == []
+
+
+def test_class_imbalance_unknown_target_raises(df):
+    with pytest.raises(ValueError, match="nope"):
+        detect_class_imbalance(df, target="nope")
+
+
+def test_analyze_unknown_target_raises(df):
+    with pytest.raises(ValueError, match="nope"):
+        analyze(df, target="nope")
+
+
+def test_analyze_target_cannot_be_ignored(df):
+    with pytest.raises(ValueError, match="cannot be ignored"):
+        analyze(df, target="cat", ignore_cols=["cat"])
+
+
+@pytest.mark.parametrize("method", ["iqr", "zscore"])
+def test_anomaly_rows_are_positions_not_index_labels(method):
+    values = [float(i % 7) for i in range(60)] + [1000.0]
+    data = pd.DataFrame({"v": values}, index=[f"r{i}" for i in range(61)])
+    data.iloc[3, 0] = None  # NaN must not shift positions
+    anomalies = detect_anomalies(data, method=method)
+    assert anomalies[0].row_indices == [60]
+
+
+def test_imbalance_threshold_is_configurable():
+    data = pd.DataFrame({"y": ["a"] * 6 + ["b"] * 4})  # ratio 0.667
+    assert analyze(data, target="y").class_imbalance is None
+    assert analyze(data, target="y", imbalance_threshold=0.8).class_imbalance is not None
+
+
+def test_max_categories_is_configurable():
+    data = pd.DataFrame({"c": ["a"] * 20 + ["b", "c", "d"]})
+    assert analyze(data).class_imbalance is not None
+    assert analyze(data, max_categories=3).class_imbalance is None
+
+
+def test_iqr_factor_is_configurable():
+    data = pd.DataFrame({"v": [float(i) for i in range(20)] + [35.0]})
+    assert analyze(data).anomalies != []
+    assert analyze(data, iqr_factor=3.0).anomalies == []
+
+
+def test_z_threshold_is_configurable():
+    data = pd.DataFrame({"v": [0.0, 1.0] * 25 + [10.0]})
+    assert analyze(data, anomaly_method="zscore").anomalies != []
+    assert analyze(data, anomaly_method="zscore", z_threshold=10.0).anomalies == []
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"imbalance_threshold": 0},
+        {"imbalance_threshold": 1.5},
+        {"max_categories": 1},
+        {"iqr_factor": 0},
+        {"z_threshold": -1},
+    ],
+)
+def test_invalid_thresholds_raise(df, kwargs):
+    with pytest.raises(ValueError):
+        analyze(df, **kwargs)

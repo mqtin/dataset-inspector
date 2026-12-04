@@ -7,7 +7,7 @@ name = "dataset-inspector"
 dynamic = ["version"]
 description = "Lightweight CLI tool to analyze CSV datasets and detect common ML data issues."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
   "pandas>=1.5",
   "numpy>=1.23",
@@ -17,15 +17,16 @@ authors = [
 ]
 keywords = ["machine-learning", "data-quality", "csv", "cli", "data-validation"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -43,3 +44,31 @@ version = { attr = "dataset_inspector.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["dataset_inspector*"]
+
+[tool.setuptools.package-data]
+dataset_inspector = ["py.typed"]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=7",
+  "ruff>=0.6",
+  "mypy>=1.10",
+  "pandas-stubs",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["error::DeprecationWarning", "error::FutureWarning", "error::RuntimeWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "RUF"]
+ignore = ["RUF001", "RUF002"]  # en dashes in user-facing strings are intentional
+
+[tool.mypy]
+packages = ["dataset_inspector"]
+python_version = "3.10"
+strict = true

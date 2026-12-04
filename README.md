@@ -20,6 +20,7 @@ A lightweight CLI tool to quickly analyze CSV datasets and detect common issues 
 - **Basic statistics** – mean, std, min, max, median, quartiles for every numeric column
 - **Missing values** – per-column count and percentage
 - **Duplicate rows** – exact duplicate detection
+- **Identifier columns** – `id`, `user_id`, `userId`… are detected and excluded from duplicates, stats and anomalies
 - **Class imbalance** – minority/majority ratio check for categorical columns
 - **Anomaly detection** – IQR or z-score based outlier flagging
 - **Terminal report** – clean, colour-coded output
@@ -43,16 +44,53 @@ python -m dataset_inspector --input data.csv --target label
 # Use z-score anomaly detection and export JSON
 python -m dataset_inspector --input data.csv --anomaly-method zscore --json report.json
 
+# Exclude columns from the checks (identifier columns are excluded automatically)
+python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
+python -m dataset_inspector --input data.csv --keep-id-cols  # disable the automatic exclusion
+
+# Tune detection thresholds (defaults shown)
+python -m dataset_inspector --input data.csv \
+    --imbalance-threshold 0.4 \
+    --max-categories 20 \
+    --iqr-factor 1.5 \
+    --z-threshold 3.0
+
 # Enable verbose / debug logging
 python -m dataset_inspector --input data.csv -v
 ```
+
+## Python API
+
+Use it from a script or a notebook:
+
+```python
+from dataset_inspector import inspect
+
+result = inspect("data.csv", target="label")  # or inspect(df) with a pandas DataFrame
+result.print_report()  # same report as the CLI
+
+result.missing  # [MissingInfo(column='age', count=1, percentage=5.0), ...]
+result.duplicate_pairs  # [(first_row, duplicate_row), ...]
+result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
+result.ignored_columns  # {'id': 'id-like'}
+result.to_dict()  # plain dict
+result.to_json("report.json")  # strict JSON, also returned as a string
+```
+
+`inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
+`ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
+`z_threshold`.
+
+Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
+row `0` is the first line after the header (line 2 of a CSV file).
 
 ## Project structure
 
 ```
 dataset_inspector/
-├── __init__.py      # package metadata
+├── __init__.py      # public API exports and version
 ├── __main__.py      # python -m entry point
+├── api.py           # inspect(): public Python entry point
 ├── cli.py           # argument parsing (argparse)
 ├── analyzer.py      # core analysis logic
 ├── report.py        # terminal + JSON report formatting
@@ -63,16 +101,16 @@ examples/
 
 ## Example with IRIS dataset
 
-Under is the output 
+Output of `dataset-inspector --input iris.csv`:
 
-```bash
+```text
 ════════════════════════════════════════════════════════════
   Dataset Inspector – Analysis Report
 ════════════════════════════════════════════════════════════
 
 Dataset Overview
 ────────────────────────────────────────────────────────────
-  Rows   : 150
+  Rows   : 150  (row numbers below are 0-based, header excluded)
   Columns: 5
   Column types:
     • sepal.length: float64
@@ -84,13 +122,17 @@ Dataset Overview
 Basic Statistics (numeric columns)
 ────────────────────────────────────────────────────────────
   sepal.length
-    mean=5.8433  std=0.8281  min=4.3000  max=7.9000  median=5.8000
+    mean=5.8433  std=0.8281  min=4.3000  max=7.9000
+    q25=5.1000  median=5.8000  q75=6.4000
   sepal.width
-    mean=3.0573  std=0.4359  min=2.0000  max=4.4000  median=3.0000
+    mean=3.0573  std=0.4359  min=2.0000  max=4.4000
+    q25=2.8000  median=3.0000  q75=3.3000
   petal.length
-    mean=3.7580  std=1.7653  min=1.0000  max=6.9000  median=4.3500
+    mean=3.7580  std=1.7653  min=1.0000  max=6.9000
+    q25=1.6000  median=4.3500  q75=5.1000
   petal.width
-    mean=1.1993  std=0.7622  min=0.1000  max=2.5000  median=1.3000
+    mean=1.1993  std=0.7622  min=0.1000  max=2.5000
+    q25=0.3000  median=1.3000  q75=1.8000
 
 Missing Values
 ────────────────────────────────────────────────────────────

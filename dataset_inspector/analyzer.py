@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TextIO
 
 import numpy as np
 import pandas as pd
@@ -16,9 +18,11 @@ logger = logging.getLogger(__name__)
 # Result containers
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class ColumnStats:
     """Descriptive statistics for a single numeric column."""
+
     name: str
     mean: float
     std: float
@@ -32,6 +36,7 @@ class ColumnStats:
 @dataclass
 class MissingInfo:
     """Missing-value summary for a single column."""
+
     column: str
     count: int
     percentage: float
@@ -40,22 +45,41 @@ class MissingInfo:
 @dataclass
 class AnomalyInfo:
     """Rows flagged as potential anomalies in a column."""
+
     column: str
-    row_indices: list[int]
+    row_indices: list[int]  # 0-based row positions, header excluded
     method: str  # "iqr" or "zscore"
 
 
 @dataclass
 class AnalysisResult:
     """Aggregated result of a full dataset analysis."""
+
     shape: tuple[int, int]
     dtypes: dict[str, str]
     basic_stats: list[ColumnStats] = field(default_factory=list)
     missing: list[MissingInfo] = field(default_factory=list)
     duplicate_row_count: int = 0
+    # (first occurrence, duplicate) as 0-based row positions, header excluded
     duplicate_pairs: list[tuple[int, int]] = field(default_factory=list)
     class_imbalance: dict[str, dict[str, Any]] | None = None
     anomalies: list[AnomalyInfo] = field(default_factory=list)
+    ignored_columns: dict[str, str] = field(default_factory=dict)  # column -> reason
+
+    # ----- convenience helpers ----- #
+    def print_report(self, file: TextIO | None = None) -> None:
+        """Print the human-readable report (same as the CLI) to *file* or stdout."""
+        from dataset_inspector.report import print_report
+
+        print_report(self, file=file)
+
+    def to_json(self, path: str | os.PathLike[str] | None = None) -> str:
+        """Return the report as a strict JSON string, also writing it to *path* if given."""
+        from dataset_inspector.report import export_json, to_json
+
+        if path is not None:
+            export_json(self, path)
+        return to_json(self)
 
     # ----- serialisation helpers ----- #
     def to_dict(self) -> dict[str, Any]:
@@ -66,12 +90,10 @@ class AnalysisResult:
             "basic_stats": [vars(s) for s in self.basic_stats],
             "missing": [vars(m) for m in self.missing],
             "duplicate_row_count": self.duplicate_row_count,
+            "ignored_columns": self.ignored_columns,
             "duplicate_pairs": self.duplicate_pairs,
             "class_imbalance": self.class_imbalance,
-            "anomalies": [
-                {**vars(a), "row_indices": a.row_indices[:20]}  # cap for readability
-                for a in self.anomalies
-            ],
+            "anomalies": [{**vars(a), "count": len(a.row_indices)} for a in self.anomalies],
         }
 
 
@@ -79,12 +101,57 @@ class AnalysisResult:
 # Public analysis API
 # ---------------------------------------------------------------------------
 
-def load_csv(path: str) -> pd.DataFrame:
+
+def load_csv(path: str | os.PathLike[str]) -> pd.DataFrame:
     """Read a CSV file into a DataFrame."""
     logger.info("Loading CSV from %s", path)
     df = pd.read_csv(path)
     logger.info("Loaded %d rows x %d columns", *df.shape)
     return df
+
+
+# Default thresholds, all overridable through analyze() / the CLI.
+DEFAULT_IMBALANCE_THRESHOLD = 0.4
+DEFAULT_MAX_CATEGORIES = 20
+DEFAULT_IQR_FACTOR = 1.5
+DEFAULT_Z_THRESHOLD = 3.0
+
+_ID_EXACT_NAMES = {"id", "uuid", "guid", "index", "key"}
+
+
+def _looks_like_id_name(name: object) -> bool:
+    raw = str(name).strip()
+    low = raw.lower()
+    return (
+        low in _ID_EXACT_NAMES
+        or low.startswith("unnamed:")  # index column written by DataFrame.to_csv()
+        or re.search(r"[_\-\s]id$", low) is not None  # user_id, user-id, user id
+        or re.search(r"[a-z0-9]I[dD]$", raw) is not None  # userId, userID
+    )
+
+
+def detect_id_columns(df: pd.DataFrame) -> list[str]:
+    """Return columns that look like row identifiers.
+
+    A column is considered an identifier when its name looks like one (``id``,
+    ``user_id``, ``userId``, ``Unnamed: 0``…) **and** its values are all
+    non-null, unique and integer or text.  Such columns make every row unique
+    and add noise to statistics, so they are excluded from most checks.
+    """
+    ids: list[str] = []
+    for col in df.columns:
+        s = df[col]
+        if not _looks_like_id_name(col):
+            continue
+        if not (
+            pd.api.types.is_integer_dtype(s)
+            or pd.api.types.is_object_dtype(s)
+            or pd.api.types.is_string_dtype(s)
+        ):
+            continue
+        if len(s) and s.notna().all() and s.is_unique:
+            ids.append(col)
+    return ids
 
 
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
@@ -93,16 +160,22 @@ def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
     numeric = df.select_dtypes(include="number")
     for col in numeric.columns:
         s = numeric[col]
-        stats.append(ColumnStats(
-            name=col,
-            mean=float(s.mean()),
-            std=float(s.std()),
-            min=float(s.min()),
-            max=float(s.max()),
-            median=float(s.median()),
-            q25=float(s.quantile(0.25)),
-            q75=float(s.quantile(0.75)),
-        ))
+        if s.notna().sum() == 0:  # all-missing column: nothing to compute
+            nan = float("nan")
+            stats.append(ColumnStats(col, nan, nan, nan, nan, nan, nan, nan))
+            continue
+        stats.append(
+            ColumnStats(
+                name=col,
+                mean=float(s.mean()),
+                std=float(s.std()),
+                min=float(s.min()),
+                max=float(s.max()),
+                median=float(s.median()),
+                q25=float(s.quantile(0.25)),
+                q75=float(s.quantile(0.75)),
+            )
+        )
     return stats
 
 
@@ -112,48 +185,61 @@ def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
     for col in df.columns:
         n_missing = int(df[col].isna().sum())
         if n_missing > 0:
-            result.append(MissingInfo(
-                column=col,
-                count=n_missing,
-                percentage=round(n_missing / len(df) * 100, 2),
-            ))
+            result.append(
+                MissingInfo(
+                    column=col,
+                    count=n_missing,
+                    percentage=round(n_missing / len(df) * 100, 2),
+                )
+            )
     return result
 
 
 def detect_duplicates(df: pd.DataFrame) -> tuple[int, list[tuple[int, int]]]:
     """Return the count of duplicated rows and the (original, duplicate) index pairs."""
-    pairs: list[tuple[int, int]] = []
-    seen: dict[int, int] = {}  # hash -> first-seen positional index
-    for pos, row_hash in enumerate(pd.util.hash_pandas_object(df, index=False)):
-        h = int(row_hash)
-        if h in seen:
-            pairs.append((seen[h], pos))
-        else:
-            seen[h] = pos
+    if df.empty or df.shape[1] == 0:
+        return 0, []
+    # Group identical rows exactly (no hash-collision risk); NaN == NaN here.
+    group_ids = df.groupby(list(df.columns), dropna=False, sort=False).ngroup().to_numpy()
+    positions = np.arange(len(df))
+    is_dup = pd.Series(group_ids).duplicated(keep="first").to_numpy()
+    if not is_dup.any():
+        return 0, []
+    first_pos = pd.Series(positions).groupby(group_ids).transform("min").to_numpy()
+    pairs = [(int(first_pos[p]), int(p)) for p in positions[is_dup]]
     return len(pairs), pairs
 
 
 def detect_class_imbalance(
-    df: pd.DataFrame, target: str | None = None, threshold: float = 0.4
+    df: pd.DataFrame,
+    target: str | None = None,
+    threshold: float = DEFAULT_IMBALANCE_THRESHOLD,
+    max_categories: int = DEFAULT_MAX_CATEGORIES,
 ) -> dict[str, dict[str, Any]] | None:
     """Check for class imbalance on the *target* column.
 
     If *target* is ``None`` the function scans object / category columns with
-    low cardinality (<= 20 unique values) and reports any that look imbalanced.
+    low cardinality (<= *max_categories* unique values) and reports any that
+    look imbalanced.
 
     *threshold* is the maximum acceptable ratio of the minority class count to
     the majority class count.  A ratio below this value is flagged.
     """
-    candidates = [target] if target else [
-        c for c in df.select_dtypes(include=["object", "category", "bool"]).columns
-        if df[c].nunique() <= 20
-    ]
+    candidates = (
+        [target]
+        if target is not None
+        else [
+            c
+            for c in df.select_dtypes(include=["object", "string", "category", "bool"]).columns
+            if df[c].nunique() <= max_categories
+        ]
+    )
+
+    if target is not None and target not in df.columns:
+        raise ValueError(f"Target column not found in dataset: {target}")
 
     results: dict[str, dict[str, Any]] = {}
     for col in candidates:
-        if col not in df.columns:
-            logger.warning("Target column '%s' not found – skipping imbalance check.", col)
-            continue
         counts = df[col].value_counts()
         if len(counts) < 2:
             continue
@@ -169,34 +255,44 @@ def detect_class_imbalance(
 
 
 def detect_anomalies(
-    df: pd.DataFrame, method: str = "iqr", z_threshold: float = 3.0
+    df: pd.DataFrame,
+    method: str = "iqr",
+    z_threshold: float = DEFAULT_Z_THRESHOLD,
+    iqr_factor: float = DEFAULT_IQR_FACTOR,
 ) -> list[AnomalyInfo]:
     """Flag rows with potential anomalies in numeric columns.
 
     Supports two methods:
-    - ``iqr``:  values outside [Q1 - 1.5*IQR, Q3 + 1.5*IQR]
+    - ``iqr``:  values outside [Q1 - k*IQR, Q3 + k*IQR] with k = *iqr_factor*
     - ``zscore``: absolute z-score > *z_threshold*
+
+    Boolean and binary (two distinct values or fewer) columns are skipped: they
+    are flags or labels, and their rarer value is not an outlier.
     """
+    if method not in ("iqr", "zscore"):
+        raise ValueError(f"Unknown anomaly method: {method!r}")
+
     anomalies: list[AnomalyInfo] = []
-    numeric = df.select_dtypes(include="number")
+    numeric = df.select_dtypes(include="number", exclude="bool")
 
     for col in numeric.columns:
-        s = numeric[col].dropna()
-        if s.empty:
+        full = numeric[col]
+        s = full.dropna()
+        if s.nunique() <= 2:
             continue
 
+        # Masks are computed on the full column (NaN compares False) so that
+        # flagged rows are reported as positions, whatever the DataFrame index.
         if method == "iqr":
             q1, q3 = float(s.quantile(0.25)), float(s.quantile(0.75))
             iqr = q3 - q1
-            lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
-            mask = (s < lower) | (s > upper)
-        elif method == "zscore":
-            z = np.abs((s - s.mean()) / s.std())
-            mask = z > z_threshold
+            lower, upper = q1 - iqr_factor * iqr, q3 + iqr_factor * iqr
+            mask = (full < lower) | (full > upper)
         else:
-            raise ValueError(f"Unknown anomaly method: {method!r}")
+            z = np.abs((full - s.mean()) / s.std())
+            mask = z > z_threshold
 
-        flagged = s[mask].index.tolist()
+        flagged = [int(i) for i in np.flatnonzero(mask.to_numpy(dtype=bool, na_value=False))]
         if flagged:
             anomalies.append(AnomalyInfo(column=col, row_indices=flagged, method=method))
 
@@ -207,17 +303,70 @@ def analyze(
     df: pd.DataFrame,
     target: str | None = None,
     anomaly_method: str = "iqr",
+    ignore_cols: list[str] | None = None,
+    auto_ignore_ids: bool = True,
+    imbalance_threshold: float = DEFAULT_IMBALANCE_THRESHOLD,
+    max_categories: int = DEFAULT_MAX_CATEGORIES,
+    iqr_factor: float = DEFAULT_IQR_FACTOR,
+    z_threshold: float = DEFAULT_Z_THRESHOLD,
 ) -> AnalysisResult:
-    """Run the full analysis pipeline on *df* and return an ``AnalysisResult``."""
+    """Run the full analysis pipeline on *df* and return an ``AnalysisResult``.
+
+    Columns in *ignore_cols*, plus identifier-like columns when
+    *auto_ignore_ids* is true, are excluded from duplicate detection,
+    statistics, anomaly detection and automatic class-imbalance detection.
+    They are still listed in dtypes and checked for missing values.
+
+    Thresholds: a class is imbalanced when minority/majority count ratio is
+    below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
+    considers text/categorical columns with at most *max_categories* distinct
+    values; IQR outliers fall outside ``[Q1 - k*IQR, Q3 + k*IQR]`` with
+    k = *iqr_factor*; z-score outliers have ``|z| > z_threshold``.
+    """
+    if not 0 < imbalance_threshold <= 1:
+        raise ValueError(f"imbalance_threshold must be in (0, 1], got {imbalance_threshold}")
+    if max_categories < 2:
+        raise ValueError(f"max_categories must be >= 2, got {max_categories}")
+    if iqr_factor <= 0:
+        raise ValueError(f"iqr_factor must be > 0, got {iqr_factor}")
+    if z_threshold <= 0:
+        raise ValueError(f"z_threshold must be > 0, got {z_threshold}")
     logger.info("Starting analysis …")
-    dup_count, dup_pairs = detect_duplicates(df)
+    if target is not None and target not in df.columns:
+        raise ValueError(f"Target column not found in dataset: {target}")
+    if target is not None and target in (ignore_cols or []):
+        raise ValueError(f"Target column cannot be ignored: {target}")
+    ignored: dict[str, str] = {}
+    unknown = [c for c in ignore_cols or [] if c not in df.columns]
+    if unknown:
+        raise ValueError(f"Columns to ignore not found in dataset: {', '.join(unknown)}")
+    for col in ignore_cols or []:
+        ignored[col] = "user"
+    if auto_ignore_ids:
+        for col in detect_id_columns(df):
+            if col != target:
+                ignored.setdefault(col, "id-like")
+    if ignored:
+        logger.info("Ignoring columns: %s", ignored)
+
+    work = df.drop(columns=list(ignored))
+    dup_count, dup_pairs = detect_duplicates(work)
+    # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        basic_stats = compute_basic_stats(work)
+        anomalies = detect_anomalies(
+            work, method=anomaly_method, z_threshold=z_threshold, iqr_factor=iqr_factor
+        )
     return AnalysisResult(
         shape=df.shape,
-        dtypes={c: str(d) for c, d in df.dtypes.items()},
-        basic_stats=compute_basic_stats(df),
+        dtypes={str(c): str(d) for c, d in df.dtypes.items()},
+        basic_stats=basic_stats,
         missing=detect_missing(df),
         duplicate_row_count=dup_count,
         duplicate_pairs=dup_pairs,
-        class_imbalance=detect_class_imbalance(df, target=target),
-        anomalies=detect_anomalies(df, method=anomaly_method),
+        class_imbalance=detect_class_imbalance(
+            work, target=target, threshold=imbalance_threshold, max_categories=max_categories
+        ),
+        anomalies=anomalies,
+        ignored_columns=ignored,
     )
