@@ -48,6 +48,13 @@ python -m dataset_inspector --input data.csv --anomaly-method zscore --json repo
 python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
 python -m dataset_inspector --input data.csv --keep-id-cols  # disable the automatic exclusion
 
+# Tune detection thresholds (defaults shown)
+python -m dataset_inspector --input data.csv \
+    --imbalance-threshold 0.4 \
+    --max-categories 20 \
+    --iqr-factor 1.5 \
+    --z-threshold 3.0
+
 # Enable verbose / debug logging
 python -m dataset_inspector --input data.csv -v
 ```

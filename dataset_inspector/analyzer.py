@@ -94,6 +94,12 @@ def load_csv(path: str) -> pd.DataFrame:
     return df
 
 
+# Default thresholds, all overridable through analyze() / the CLI.
+DEFAULT_IMBALANCE_THRESHOLD = 0.4
+DEFAULT_MAX_CATEGORIES = 20
+DEFAULT_IQR_FACTOR = 1.5
+DEFAULT_Z_THRESHOLD = 3.0
+
 _ID_EXACT_NAMES = {"id", "uuid", "guid", "index", "key"}
 
 
@@ -189,12 +195,16 @@ def detect_duplicates(df: pd.DataFrame) -> tuple[int, list[tuple[int, int]]]:
 
 
 def detect_class_imbalance(
-    df: pd.DataFrame, target: str | None = None, threshold: float = 0.4
+    df: pd.DataFrame,
+    target: str | None = None,
+    threshold: float = DEFAULT_IMBALANCE_THRESHOLD,
+    max_categories: int = DEFAULT_MAX_CATEGORIES,
 ) -> dict[str, dict[str, Any]] | None:
     """Check for class imbalance on the *target* column.
 
     If *target* is ``None`` the function scans object / category columns with
-    low cardinality (<= 20 unique values) and reports any that look imbalanced.
+    low cardinality (<= *max_categories* unique values) and reports any that
+    look imbalanced.
 
     *threshold* is the maximum acceptable ratio of the minority class count to
     the majority class count.  A ratio below this value is flagged.
@@ -205,7 +215,7 @@ def detect_class_imbalance(
         else [
             c
             for c in df.select_dtypes(include=["object", "string", "category", "bool"]).columns
-            if df[c].nunique() <= 20
+            if df[c].nunique() <= max_categories
         ]
     )
 
@@ -229,12 +239,15 @@ def detect_class_imbalance(
 
 
 def detect_anomalies(
-    df: pd.DataFrame, method: str = "iqr", z_threshold: float = 3.0
+    df: pd.DataFrame,
+    method: str = "iqr",
+    z_threshold: float = DEFAULT_Z_THRESHOLD,
+    iqr_factor: float = DEFAULT_IQR_FACTOR,
 ) -> list[AnomalyInfo]:
     """Flag rows with potential anomalies in numeric columns.
 
     Supports two methods:
-    - ``iqr``:  values outside [Q1 - 1.5*IQR, Q3 + 1.5*IQR]
+    - ``iqr``:  values outside [Q1 - k*IQR, Q3 + k*IQR] with k = *iqr_factor*
     - ``zscore``: absolute z-score > *z_threshold*
 
     Boolean and binary (two distinct values or fewer) columns are skipped: they
@@ -257,7 +270,7 @@ def detect_anomalies(
         if method == "iqr":
             q1, q3 = float(s.quantile(0.25)), float(s.quantile(0.75))
             iqr = q3 - q1
-            lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+            lower, upper = q1 - iqr_factor * iqr, q3 + iqr_factor * iqr
             mask = (full < lower) | (full > upper)
         else:
             z = np.abs((full - s.mean()) / s.std())
@@ -276,6 +289,10 @@ def analyze(
     anomaly_method: str = "iqr",
     ignore_cols: list[str] | None = None,
     auto_ignore_ids: bool = True,
+    imbalance_threshold: float = DEFAULT_IMBALANCE_THRESHOLD,
+    max_categories: int = DEFAULT_MAX_CATEGORIES,
+    iqr_factor: float = DEFAULT_IQR_FACTOR,
+    z_threshold: float = DEFAULT_Z_THRESHOLD,
 ) -> AnalysisResult:
     """Run the full analysis pipeline on *df* and return an ``AnalysisResult``.
 
@@ -283,7 +300,21 @@ def analyze(
     *auto_ignore_ids* is true, are excluded from duplicate detection,
     statistics, anomaly detection and automatic class-imbalance detection.
     They are still listed in dtypes and checked for missing values.
+
+    Thresholds: a class is imbalanced when minority/majority count ratio is
+    below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
+    considers text/categorical columns with at most *max_categories* distinct
+    values; IQR outliers fall outside ``[Q1 - k*IQR, Q3 + k*IQR]`` with
+    k = *iqr_factor*; z-score outliers have ``|z| > z_threshold``.
     """
+    if not 0 < imbalance_threshold <= 1:
+        raise ValueError(f"imbalance_threshold must be in (0, 1], got {imbalance_threshold}")
+    if max_categories < 2:
+        raise ValueError(f"max_categories must be >= 2, got {max_categories}")
+    if iqr_factor <= 0:
+        raise ValueError(f"iqr_factor must be > 0, got {iqr_factor}")
+    if z_threshold <= 0:
+        raise ValueError(f"z_threshold must be > 0, got {z_threshold}")
     logger.info("Starting analysis …")
     if target is not None and target not in df.columns:
         raise ValueError(f"Target column not found in dataset: {target}")
@@ -307,7 +338,9 @@ def analyze(
     # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
     with np.errstate(invalid="ignore", divide="ignore"):
         basic_stats = compute_basic_stats(work)
-        anomalies = detect_anomalies(work, method=anomaly_method)
+        anomalies = detect_anomalies(
+            work, method=anomaly_method, z_threshold=z_threshold, iqr_factor=iqr_factor
+        )
     return AnalysisResult(
         shape=df.shape,
         dtypes={str(c): str(d) for c, d in df.dtypes.items()},
@@ -315,7 +348,9 @@ def analyze(
         missing=detect_missing(df),
         duplicate_row_count=dup_count,
         duplicate_pairs=dup_pairs,
-        class_imbalance=detect_class_imbalance(work, target=target),
+        class_imbalance=detect_class_imbalance(
+            work, target=target, threshold=imbalance_threshold, max_categories=max_categories
+        ),
         anomalies=anomalies,
         ignored_columns=ignored,
     )
