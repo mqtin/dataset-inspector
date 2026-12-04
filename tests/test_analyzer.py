@@ -69,3 +69,9 @@ def test_analyze_to_dict_roundtrip(df):
     d = analyze(df).to_dict()
     assert d["shape"] == [10, 3]
     assert set(d) >= {"basic_stats", "missing", "duplicate_pairs", "anomalies"}
+
+
+def test_class_imbalance_detects_string_dtype_columns():
+    data = pd.DataFrame({"c": pd.Series(["a"] * 9 + ["b"], dtype="string")})
+    result = detect_class_imbalance(data)
+    assert result is not None and "c" in result

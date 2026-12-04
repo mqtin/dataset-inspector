@@ -159,7 +159,7 @@ def detect_class_imbalance(
         if target
         else [
             c
-            for c in df.select_dtypes(include=["object", "category", "bool"]).columns
+            for c in df.select_dtypes(include=["object", "string", "category", "bool"]).columns
             if df[c].nunique() <= 20
         ]
     )
