@@ -66,14 +66,14 @@ Use it from a script or a notebook:
 ```python
 from dataset_inspector import inspect
 
-result = inspect("data.csv", target="label")   # or inspect(df) with a pandas DataFrame
-result.print_report()                          # same report as the CLI
+result = inspect("data.csv", target="label")  # or inspect(df) with a pandas DataFrame
+result.print_report()  # same report as the CLI
 
-result.missing             # [MissingInfo(column='age', count=1, percentage=5.0), ...]
-result.duplicate_pairs     # [(first_row, duplicate_row), ...]
-result.anomalies           # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
-result.ignored_columns     # {'id': 'id-like'}
-result.to_dict()           # plain dict
+result.missing  # [MissingInfo(column='age', count=1, percentage=5.0), ...]
+result.duplicate_pairs  # [(first_row, duplicate_row), ...]
+result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
+result.ignored_columns  # {'id': 'id-like'}
+result.to_dict()  # plain dict
 result.to_json("report.json")  # strict JSON, also returned as a string
 ```
 
