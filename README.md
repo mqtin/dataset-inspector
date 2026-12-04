@@ -59,6 +59,28 @@ python -m dataset_inspector --input data.csv \
 python -m dataset_inspector --input data.csv -v
 ```
 
+## Python API
+
+Use it from a script or a notebook:
+
+```python
+from dataset_inspector import inspect
+
+result = inspect("data.csv", target="label")   # or inspect(df) with a pandas DataFrame
+result.print_report()                          # same report as the CLI
+
+result.missing             # [MissingInfo(column='age', count=1, percentage=5.0), ...]
+result.duplicate_pairs     # [(first_row, duplicate_row), ...]
+result.anomalies           # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
+result.ignored_columns     # {'id': 'id-like'}
+result.to_dict()           # plain dict
+result.to_json("report.json")  # strict JSON, also returned as a string
+```
+
+`inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
+`ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
+`z_threshold`.
+
 Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
 row `0` is the first line after the header (line 2 of a CSV file).
 
@@ -66,8 +88,9 @@ row `0` is the first line after the header (line 2 of a CSV file).
 
 ```
 dataset_inspector/
-├── __init__.py      # package metadata
+├── __init__.py      # public API exports and version
 ├── __main__.py      # python -m entry point
+├── api.py           # inspect(): public Python entry point
 ├── cli.py           # argument parsing (argparse)
 ├── analyzer.py      # core analysis logic
 ├── report.py        # terminal + JSON report formatting

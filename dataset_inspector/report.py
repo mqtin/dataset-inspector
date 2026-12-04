@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 from typing import Any, TextIO
 
@@ -131,7 +132,12 @@ def _json_safe(obj: Any) -> Any:
     return obj
 
 
-def export_json(result: AnalysisResult, path: str) -> None:
+def to_json(result: AnalysisResult, indent: int = 2) -> str:
+    """Return the analysis result as a strict JSON string (NaN becomes ``null``)."""
+    return json.dumps(_json_safe(result.to_dict()), indent=indent, default=str, allow_nan=False)
+
+
+def export_json(result: AnalysisResult, path: str | os.PathLike[str]) -> None:
     """Write the analysis result as strict JSON to *path* (NaN becomes ``null``)."""
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(_json_safe(result.to_dict()), f, indent=2, default=str, allow_nan=False)
+        f.write(to_json(result))

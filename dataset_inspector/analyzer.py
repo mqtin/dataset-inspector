@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TextIO
 
 import numpy as np
 import pandas as pd
@@ -65,6 +66,21 @@ class AnalysisResult:
     anomalies: list[AnomalyInfo] = field(default_factory=list)
     ignored_columns: dict[str, str] = field(default_factory=dict)  # column -> reason
 
+    # ----- convenience helpers ----- #
+    def print_report(self, file: TextIO | None = None) -> None:
+        """Print the human-readable report (same as the CLI) to *file* or stdout."""
+        from dataset_inspector.report import print_report
+
+        print_report(self, file=file)
+
+    def to_json(self, path: str | os.PathLike[str] | None = None) -> str:
+        """Return the report as a strict JSON string, also writing it to *path* if given."""
+        from dataset_inspector.report import export_json, to_json
+
+        if path is not None:
+            export_json(self, path)
+        return to_json(self)
+
     # ----- serialisation helpers ----- #
     def to_dict(self) -> dict[str, Any]:
         """Return a plain-dict representation suitable for JSON export."""
@@ -86,7 +102,7 @@ class AnalysisResult:
 # ---------------------------------------------------------------------------
 
 
-def load_csv(path: str) -> pd.DataFrame:
+def load_csv(path: str | os.PathLike[str]) -> pd.DataFrame:
     """Read a CSV file into a DataFrame."""
     logger.info("Loading CSV from %s", path)
     df = pd.read_csv(path)
