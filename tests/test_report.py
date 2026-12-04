@@ -37,3 +37,17 @@ def test_export_json_keeps_all_anomaly_rows(tmp_path):
     anomaly = _strict_load(out)["anomalies"][0]
     assert anomaly["count"] == 30
     assert len(anomaly["row_indices"]) == 30
+
+
+def test_terminal_report_caps_duplicate_list():
+    import io
+
+    from dataset_inspector.report import MAX_LISTED, print_report
+
+    data = pd.DataFrame({"a": [1] * 500})
+    buf = io.StringIO()
+    print_report(analyze(data), file=buf)
+    out = buf.getvalue()
+    assert "499 duplicate row(s) found" in out
+    assert out.count("is a duplicate of row") == MAX_LISTED
+    assert f"… and {499 - MAX_LISTED} more" in out

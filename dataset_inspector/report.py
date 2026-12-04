@@ -21,6 +21,7 @@ RED = "\033[91m" if _USE_COLOR else ""
 RESET = "\033[0m" if _USE_COLOR else ""
 
 SEPARATOR = "─" * 60
+MAX_LISTED = 10  # items listed per section in the terminal; JSON has them all
 
 
 def _header(title: str) -> str:
@@ -79,8 +80,11 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     p(_header("Duplicate Rows"))
     if result.duplicate_row_count:
         p(f"  {YELLOW}{result.duplicate_row_count} duplicate row(s) found:{RESET}")
-        for orig, dup in result.duplicate_pairs:
+        for orig, dup in result.duplicate_pairs[:MAX_LISTED]:
             p(f"    row {dup} is a duplicate of row {orig}")
+        hidden = len(result.duplicate_pairs) - MAX_LISTED
+        if hidden > 0:
+            p(f"    … and {hidden} more (use --json for the full list)")
     else:
         p(f"  {GREEN}No duplicate rows.{RESET}")
 
@@ -102,10 +106,10 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     if result.anomalies:
         for a in result.anomalies:
             n = len(a.row_indices)
-            preview = a.row_indices[:10]
+            preview = a.row_indices[:MAX_LISTED]
             p(
                 f"  {YELLOW}{a.column}: {n} outlier(s) [{a.method}] "
-                f"– rows {preview}{'…' if n > 10 else ''}{RESET}"
+                f"– rows {preview}{'…' if n > MAX_LISTED else ''}{RESET}"
             )
     else:
         p(f"  {GREEN}No anomalies detected.{RESET}")
