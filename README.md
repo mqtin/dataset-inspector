@@ -20,6 +20,7 @@ A lightweight CLI tool to quickly analyze CSV datasets and detect common issues 
 - **Basic statistics** – mean, std, min, max, median, quartiles for every numeric column
 - **Missing values** – per-column count and percentage
 - **Duplicate rows** – exact duplicate detection
+- **Identifier columns** – `id`, `user_id`, `userId`… are detected and excluded from duplicates, stats and anomalies
 - **Class imbalance** – minority/majority ratio check for categorical columns
 - **Anomaly detection** – IQR or z-score based outlier flagging
 - **Terminal report** – clean, colour-coded output
@@ -42,6 +43,10 @@ python -m dataset_inspector --input data.csv --target label
 
 # Use z-score anomaly detection and export JSON
 python -m dataset_inspector --input data.csv --anomaly-method zscore --json report.json
+
+# Exclude columns from the checks (identifier columns are excluded automatically)
+python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
+python -m dataset_inspector --input data.csv --keep-id-cols  # disable the automatic exclusion
 
 # Enable verbose / debug logging
 python -m dataset_inspector --input data.csv -v

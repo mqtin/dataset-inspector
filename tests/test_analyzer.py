@@ -7,6 +7,7 @@ from dataset_inspector.analyzer import (
     detect_anomalies,
     detect_class_imbalance,
     detect_duplicates,
+    detect_id_columns,
     detect_missing,
 )
 
@@ -93,3 +94,50 @@ def test_duplicates_are_exact_not_hash_based(monkeypatch):
 
 def test_duplicates_empty_dataframe():
     assert detect_duplicates(pd.DataFrame()) == (0, [])
+
+
+@pytest.mark.parametrize("name", ["id", "ID", "user_id", "userId", "order-id", "Unnamed: 0"])
+def test_detect_id_columns_by_name(name):
+    data = pd.DataFrame({name: [1, 2, 3], "x": [1, 1, 1]})
+    assert detect_id_columns(data) == [name]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [[1, 1, 2], [1, None, 3], [0.5, 1.5, 2.5]],
+    ids=["not-unique", "has-null", "float"],
+)
+def test_detect_id_columns_requires_unique_int_or_text(values):
+    assert detect_id_columns(pd.DataFrame({"id": values})) == []
+
+
+@pytest.mark.parametrize("name", ["paid", "valid", "width", "x"])
+def test_detect_id_columns_ignores_regular_names(name):
+    assert detect_id_columns(pd.DataFrame({name: [1, 2, 3]})) == []
+
+
+def test_analyze_ignores_id_column_for_duplicates():
+    data = pd.DataFrame({"id": [1, 2, 3], "a": [5, 5, 6], "b": ["x", "x", "y"]})
+    result = analyze(data)
+    assert result.ignored_columns == {"id": "id-like"}
+    assert result.duplicate_pairs == [(0, 1)]
+    assert "id" not in {s.name for s in result.basic_stats}
+
+
+def test_analyze_keep_id_columns():
+    data = pd.DataFrame({"id": [1, 2, 3], "a": [5, 5, 6]})
+    result = analyze(data, auto_ignore_ids=False)
+    assert result.ignored_columns == {}
+    assert result.duplicate_row_count == 0
+
+
+def test_analyze_user_ignore_cols():
+    data = pd.DataFrame({"ts": [1, 2], "a": [5, 5]})
+    result = analyze(data, ignore_cols=["ts"])
+    assert result.ignored_columns == {"ts": "user"}
+    assert result.duplicate_pairs == [(0, 1)]
+
+
+def test_analyze_unknown_ignore_col_raises():
+    with pytest.raises(ValueError, match="nope"):
+        analyze(pd.DataFrame({"a": [1]}), ignore_cols=["nope"])

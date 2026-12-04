@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -61,6 +62,7 @@ class AnalysisResult:
     duplicate_pairs: list[tuple[int, int]] = field(default_factory=list)
     class_imbalance: dict[str, dict[str, Any]] | None = None
     anomalies: list[AnomalyInfo] = field(default_factory=list)
+    ignored_columns: dict[str, str] = field(default_factory=dict)  # column -> reason
 
     # ----- serialisation helpers ----- #
     def to_dict(self) -> dict[str, Any]:
@@ -71,6 +73,7 @@ class AnalysisResult:
             "basic_stats": [vars(s) for s in self.basic_stats],
             "missing": [vars(m) for m in self.missing],
             "duplicate_row_count": self.duplicate_row_count,
+            "ignored_columns": self.ignored_columns,
             "duplicate_pairs": self.duplicate_pairs,
             "class_imbalance": self.class_imbalance,
             "anomalies": [
@@ -91,6 +94,44 @@ def load_csv(path: str) -> pd.DataFrame:
     df = pd.read_csv(path)
     logger.info("Loaded %d rows x %d columns", *df.shape)
     return df
+
+
+_ID_EXACT_NAMES = {"id", "uuid", "guid", "index", "key"}
+
+
+def _looks_like_id_name(name: object) -> bool:
+    raw = str(name).strip()
+    low = raw.lower()
+    return (
+        low in _ID_EXACT_NAMES
+        or low.startswith("unnamed:")  # index column written by DataFrame.to_csv()
+        or re.search(r"[_\-\s]id$", low) is not None  # user_id, user-id, user id
+        or re.search(r"[a-z0-9]I[dD]$", raw) is not None  # userId, userID
+    )
+
+
+def detect_id_columns(df: pd.DataFrame) -> list[str]:
+    """Return columns that look like row identifiers.
+
+    A column is considered an identifier when its name looks like one (``id``,
+    ``user_id``, ``userId``, ``Unnamed: 0``…) **and** its values are all
+    non-null, unique and integer or text.  Such columns make every row unique
+    and add noise to statistics, so they are excluded from most checks.
+    """
+    ids: list[str] = []
+    for col in df.columns:
+        s = df[col]
+        if not _looks_like_id_name(col):
+            continue
+        if not (
+            pd.api.types.is_integer_dtype(s)
+            or pd.api.types.is_object_dtype(s)
+            or pd.api.types.is_string_dtype(s)
+        ):
+            continue
+        if len(s) and s.notna().all() and s.is_unique:
+            ids.append(col)
+    return ids
 
 
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
@@ -224,17 +265,40 @@ def analyze(
     df: pd.DataFrame,
     target: str | None = None,
     anomaly_method: str = "iqr",
+    ignore_cols: list[str] | None = None,
+    auto_ignore_ids: bool = True,
 ) -> AnalysisResult:
-    """Run the full analysis pipeline on *df* and return an ``AnalysisResult``."""
+    """Run the full analysis pipeline on *df* and return an ``AnalysisResult``.
+
+    Columns in *ignore_cols*, plus identifier-like columns when
+    *auto_ignore_ids* is true, are excluded from duplicate detection,
+    statistics, anomaly detection and automatic class-imbalance detection.
+    They are still listed in dtypes and checked for missing values.
+    """
     logger.info("Starting analysis …")
-    dup_count, dup_pairs = detect_duplicates(df)
+    ignored: dict[str, str] = {}
+    unknown = [c for c in ignore_cols or [] if c not in df.columns]
+    if unknown:
+        raise ValueError(f"Columns to ignore not found in dataset: {', '.join(unknown)}")
+    for col in ignore_cols or []:
+        ignored[col] = "user"
+    if auto_ignore_ids:
+        for col in detect_id_columns(df):
+            if col != target:
+                ignored.setdefault(col, "id-like")
+    if ignored:
+        logger.info("Ignoring columns: %s", ignored)
+
+    work = df.drop(columns=list(ignored))
+    dup_count, dup_pairs = detect_duplicates(work)
     return AnalysisResult(
         shape=df.shape,
         dtypes={c: str(d) for c, d in df.dtypes.items()},
-        basic_stats=compute_basic_stats(df),
+        basic_stats=compute_basic_stats(work),
         missing=detect_missing(df),
         duplicate_row_count=dup_count,
         duplicate_pairs=dup_pairs,
-        class_imbalance=detect_class_imbalance(df, target=target),
-        anomalies=detect_anomalies(df, method=anomaly_method),
+        class_imbalance=detect_class_imbalance(work, target=target),
+        anomalies=detect_anomalies(work, method=anomaly_method),
+        ignored_columns=ignored,
     )

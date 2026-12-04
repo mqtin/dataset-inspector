@@ -49,6 +49,11 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     p("  Column types:")
     for col, dtype in result.dtypes.items():
         p(f"    • {col}: {dtype}")
+    if result.ignored_columns:
+        p("  Ignored columns (excluded from duplicates, stats, anomalies, imbalance):")
+        for col, reason in result.ignored_columns.items():
+            label = "identifier-like" if reason == "id-like" else "--ignore-cols"
+            p(f"    • {col} ({label})")
 
     # --- Basic stats ---
     if result.basic_stats:

@@ -24,3 +24,18 @@ def test_cli_missing_file_exits_with_error(tmp_path, capsys):
         main(["--input", str(tmp_path / "missing.csv")])
     assert exc.value.code == 1
     assert "file not found" in capsys.readouterr().err
+
+
+def test_cli_sample_duplicates_found_despite_id_column(sample_csv, capsys):
+    # examples/sample.csv has two identical rows (ids 12 and 13) differing only by id.
+    main(["--input", str(sample_csv)])
+    out = capsys.readouterr().out
+    assert "id (identifier-like)" in out
+    assert "1 duplicate row(s) found" in out
+
+
+def test_cli_ignore_cols_unknown_column_errors(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--ignore-cols", "nope"])
+    assert exc.value.code == 1
+    assert "nope" in capsys.readouterr().err
