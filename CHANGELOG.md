@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
 ### Added
 - Python API: `from dataset_inspector import inspect`. `inspect(path_or_dataframe, **options)`
   returns an `AnalysisResult` with `print_report()` and `to_json()` helpers.
@@ -50,6 +52,7 @@ uses [Semantic Versioning](https://semver.org/).
   (first occurrence, duplicate) pairs, class imbalance, IQR / z-score anomaly detection,
   terminal report and JSON export.
 
-[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/5474954...dev
+[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.1.0...dev
+[0.1.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.1.0
 [0.0.2]: https://pypi.org/project/dataset-inspector/0.0.2/
 [0.0.1]: https://pypi.org/project/dataset-inspector/0.0.1/
