@@ -208,3 +208,6 @@ __marimo__/
 
 #Others
 ds/
+
+# Generated reports
+output/
