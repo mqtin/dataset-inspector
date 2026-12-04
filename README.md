@@ -20,6 +20,7 @@ A lightweight CLI tool to quickly analyze CSV datasets and detect common issues 
 - **Basic statistics** – mean, std, min, max, median, quartiles for every numeric column
 - **Missing values** – per-column count and percentage
 - **Duplicate rows** – exact duplicate detection
+- **Identifier columns** – `id`, `user_id`, `userId`… are detected and excluded from duplicates, stats and anomalies
 - **Class imbalance** – minority/majority ratio check for categorical columns
 - **Anomaly detection** – IQR or z-score based outlier flagging
 - **Terminal report** – clean, colour-coded output
@@ -43,9 +44,16 @@ python -m dataset_inspector --input data.csv --target label
 # Use z-score anomaly detection and export JSON
 python -m dataset_inspector --input data.csv --anomaly-method zscore --json report.json
 
+# Exclude columns from the checks (identifier columns are excluded automatically)
+python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
+python -m dataset_inspector --input data.csv --keep-id-cols  # disable the automatic exclusion
+
 # Enable verbose / debug logging
 python -m dataset_inspector --input data.csv -v
 ```
+
+Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
+row `0` is the first line after the header (line 2 of a CSV file).
 
 ## Project structure
 
@@ -63,16 +71,16 @@ examples/
 
 ## Example with IRIS dataset
 
-Under is the output 
+Output of `dataset-inspector --input iris.csv`:
 
-```bash
+```text
 ════════════════════════════════════════════════════════════
   Dataset Inspector – Analysis Report
 ════════════════════════════════════════════════════════════
 
 Dataset Overview
 ────────────────────────────────────────────────────────────
-  Rows   : 150
+  Rows   : 150  (row numbers below are 0-based, header excluded)
   Columns: 5
   Column types:
     • sepal.length: float64
@@ -84,13 +92,17 @@ Dataset Overview
 Basic Statistics (numeric columns)
 ────────────────────────────────────────────────────────────
   sepal.length
-    mean=5.8433  std=0.8281  min=4.3000  max=7.9000  median=5.8000
+    mean=5.8433  std=0.8281  min=4.3000  max=7.9000
+    q25=5.1000  median=5.8000  q75=6.4000
   sepal.width
-    mean=3.0573  std=0.4359  min=2.0000  max=4.4000  median=3.0000
+    mean=3.0573  std=0.4359  min=2.0000  max=4.4000
+    q25=2.8000  median=3.0000  q75=3.3000
   petal.length
-    mean=3.7580  std=1.7653  min=1.0000  max=6.9000  median=4.3500
+    mean=3.7580  std=1.7653  min=1.0000  max=6.9000
+    q25=1.6000  median=4.3500  q75=5.1000
   petal.width
-    mean=1.1993  std=0.7622  min=0.1000  max=2.5000  median=1.3000
+    mean=1.1993  std=0.7622  min=0.1000  max=2.5000
+    q25=0.3000  median=1.3000  q75=1.8000
 
 Missing Values
 ────────────────────────────────────────────────────────────

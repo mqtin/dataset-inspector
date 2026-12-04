@@ -1,0 +1,63 @@
+import json
+
+import pandas as pd
+
+from dataset_inspector.analyzer import analyze
+from dataset_inspector.report import export_json
+
+
+def _strict_load(path):
+    def reject(token):
+        raise ValueError(f"non-standard JSON token: {token}")
+
+    return json.loads(path.read_text(), parse_constant=reject)
+
+
+def test_export_json_replaces_nan_with_null(tmp_path):
+    data = pd.DataFrame({"a": [1.0, 2.0, 3.0], "empty": [float("nan")] * 3})
+    out = tmp_path / "report.json"
+    export_json(analyze(data), str(out))
+    report = _strict_load(out)
+    empty_stats = next(s for s in report["basic_stats"] if s["name"] == "empty")
+    assert empty_stats["mean"] is None
+
+
+def test_export_json_replaces_inf_with_null(tmp_path):
+    data = pd.DataFrame({"a": [1.0, float("inf"), 3.0]})
+    out = tmp_path / "report.json"
+    export_json(analyze(data), str(out))
+    report = _strict_load(out)
+    assert report["basic_stats"][0]["max"] is None
+
+
+def test_export_json_keeps_all_anomaly_rows(tmp_path):
+    values = list(range(100)) + [10_000 + i for i in range(30)]
+    out = tmp_path / "report.json"
+    export_json(analyze(pd.DataFrame({"v": values})), str(out))
+    anomaly = _strict_load(out)["anomalies"][0]
+    assert anomaly["count"] == 30
+    assert len(anomaly["row_indices"]) == 30
+
+
+def test_terminal_report_caps_duplicate_list():
+    import io
+
+    from dataset_inspector.report import MAX_LISTED, print_report
+
+    data = pd.DataFrame({"a": [1] * 500})
+    buf = io.StringIO()
+    print_report(analyze(data), file=buf)
+    out = buf.getvalue()
+    assert "499 duplicate row(s) found" in out
+    assert out.count("is a duplicate of row") == MAX_LISTED
+    assert f"… and {499 - MAX_LISTED} more" in out
+
+
+def test_terminal_report_shows_quartiles():
+    import io
+
+    from dataset_inspector.report import print_report
+
+    buf = io.StringIO()
+    print_report(analyze(pd.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 5.0]})), file=buf)
+    assert "q25=2.0000  median=3.0000  q75=4.0000" in buf.getvalue()

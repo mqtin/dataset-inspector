@@ -34,6 +34,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Method used for anomaly detection (default: iqr).",
     )
     parser.add_argument(
+        "--ignore-cols",
+        default="",
+        metavar="COLS",
+        help="Comma-separated columns to exclude from duplicates, statistics, "
+        "anomalies and class-imbalance checks (e.g. 'id,timestamp').",
+    )
+    parser.add_argument(
+        "--keep-id-cols",
+        action="store_true",
+        help="Do not automatically ignore identifier-like columns (id, user_id, …).",
+    )
+    parser.add_argument(
         "--json",
         default=None,
         metavar="PATH",
@@ -63,7 +75,18 @@ def main(argv: list[str] | None = None) -> None:
         print(f"Error: could not read CSV – {exc}", file=sys.stderr)
         sys.exit(1)
 
-    result = analyze(df, target=args.target, anomaly_method=args.anomaly_method)
+    ignore_cols = [c.strip() for c in args.ignore_cols.split(",") if c.strip()]
+    try:
+        result = analyze(
+            df,
+            target=args.target,
+            anomaly_method=args.anomaly_method,
+            ignore_cols=ignore_cols,
+            auto_ignore_ids=not args.keep_id_cols,
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     print_report(result)
 

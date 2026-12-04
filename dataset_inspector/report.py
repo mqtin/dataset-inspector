@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
-from typing import TextIO
+from typing import Any, TextIO
 
 from dataset_inspector.analyzer import AnalysisResult
 
@@ -20,6 +21,7 @@ RED = "\033[91m" if _USE_COLOR else ""
 RESET = "\033[0m" if _USE_COLOR else ""
 
 SEPARATOR = "─" * 60
+MAX_LISTED = 10  # items listed per section in the terminal; JSON has them all
 
 
 def _header(title: str) -> str:
@@ -44,21 +46,24 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
 
     # --- Shape & dtypes ---
     p(_header("Dataset Overview"))
-    p(f"  Rows   : {result.shape[0]}")
+    p(f"  Rows   : {result.shape[0]}  (row numbers below are 0-based, header excluded)")
     p(f"  Columns: {result.shape[1]}")
     p("  Column types:")
     for col, dtype in result.dtypes.items():
         p(f"    • {col}: {dtype}")
+    if result.ignored_columns:
+        p("  Ignored columns (excluded from duplicates, stats, anomalies, imbalance):")
+        for col, reason in result.ignored_columns.items():
+            label = "identifier-like" if reason == "id-like" else "--ignore-cols"
+            p(f"    • {col} ({label})")
 
     # --- Basic stats ---
     if result.basic_stats:
         p(_header("Basic Statistics (numeric columns)"))
         for s in result.basic_stats:
             p(f"  {BOLD}{s.name}{RESET}")
-            p(
-                f"    mean={s.mean:.4f}  std={s.std:.4f}  "
-                f"min={s.min:.4f}  max={s.max:.4f}  median={s.median:.4f}"
-            )
+            p(f"    mean={s.mean:.4f}  std={s.std:.4f}  min={s.min:.4f}  max={s.max:.4f}")
+            p(f"    q25={s.q25:.4f}  median={s.median:.4f}  q75={s.q75:.4f}")
 
     # --- Missing values ---
     p(_header("Missing Values"))
@@ -73,8 +78,11 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     p(_header("Duplicate Rows"))
     if result.duplicate_row_count:
         p(f"  {YELLOW}{result.duplicate_row_count} duplicate row(s) found:{RESET}")
-        for orig, dup in result.duplicate_pairs:
+        for orig, dup in result.duplicate_pairs[:MAX_LISTED]:
             p(f"    row {dup} is a duplicate of row {orig}")
+        hidden = len(result.duplicate_pairs) - MAX_LISTED
+        if hidden > 0:
+            p(f"    … and {hidden} more (use --json for the full list)")
     else:
         p(f"  {GREEN}No duplicate rows.{RESET}")
 
@@ -96,10 +104,10 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     if result.anomalies:
         for a in result.anomalies:
             n = len(a.row_indices)
-            preview = a.row_indices[:10]
+            preview = a.row_indices[:MAX_LISTED]
             p(
                 f"  {YELLOW}{a.column}: {n} outlier(s) [{a.method}] "
-                f"– rows {preview}{'…' if n > 10 else ''}{RESET}"
+                f"– rows {preview}{'…' if n > MAX_LISTED else ''}{RESET}"
             )
     else:
         p(f"  {GREEN}No anomalies detected.{RESET}")
@@ -112,7 +120,18 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _json_safe(obj: Any) -> Any:
+    """Recursively replace NaN / ±inf (invalid in strict JSON) with ``None``."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    return obj
+
+
 def export_json(result: AnalysisResult, path: str) -> None:
-    """Write the analysis result as JSON to *path*."""
+    """Write the analysis result as strict JSON to *path* (NaN becomes ``null``)."""
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(result.to_dict(), f, indent=2, default=str)
+        json.dump(_json_safe(result.to_dict()), f, indent=2, default=str, allow_nan=False)
