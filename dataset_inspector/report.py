@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import TextIO
 import sys
+from typing import TextIO
 
 from dataset_inspector.analyzer import AnalysisResult
 
@@ -30,11 +30,12 @@ def _header(title: str) -> str:
 # Terminal report
 # ---------------------------------------------------------------------------
 
+
 def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     """Print a formatted analysis report to *file* (default stdout)."""
     out = file or sys.stdout
 
-    def p(*args: object, **kw: object) -> None:  # noqa: ANN401
+    def p(*args: object, **kw: object) -> None:
         print(*args, file=out, **kw)  # type: ignore[arg-type]
 
     p(f"\n{BOLD}{'═' * 60}{RESET}")
@@ -45,7 +46,7 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     p(_header("Dataset Overview"))
     p(f"  Rows   : {result.shape[0]}")
     p(f"  Columns: {result.shape[1]}")
-    p(f"  Column types:")
+    p("  Column types:")
     for col, dtype in result.dtypes.items():
         p(f"    • {col}: {dtype}")
 
@@ -54,8 +55,10 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
         p(_header("Basic Statistics (numeric columns)"))
         for s in result.basic_stats:
             p(f"  {BOLD}{s.name}{RESET}")
-            p(f"    mean={s.mean:.4f}  std={s.std:.4f}  "
-              f"min={s.min:.4f}  max={s.max:.4f}  median={s.median:.4f}")
+            p(
+                f"    mean={s.mean:.4f}  std={s.std:.4f}  "
+                f"min={s.min:.4f}  max={s.max:.4f}  median={s.median:.4f}"
+            )
 
     # --- Missing values ---
     p(_header("Missing Values"))
@@ -79,8 +82,10 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     p(_header("Class Imbalance"))
     if result.class_imbalance:
         for col, info in result.class_imbalance.items():
-            p(f"  {YELLOW}Column '{col}' is imbalanced "
-              f"(minority/majority ratio = {info['minority_majority_ratio']}):{RESET}")
+            p(
+                f"  {YELLOW}Column '{col}' is imbalanced "
+                f"(minority/majority ratio = {info['minority_majority_ratio']}):{RESET}"
+            )
             for val, cnt in info["value_counts"].items():
                 p(f"    {val}: {cnt}")
     else:
@@ -92,8 +97,10 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
         for a in result.anomalies:
             n = len(a.row_indices)
             preview = a.row_indices[:10]
-            p(f"  {YELLOW}{a.column}: {n} outlier(s) [{a.method}] "
-              f"– rows {preview}{'…' if n > 10 else ''}{RESET}")
+            p(
+                f"  {YELLOW}{a.column}: {n} outlier(s) [{a.method}] "
+                f"– rows {preview}{'…' if n > 10 else ''}{RESET}"
+            )
     else:
         p(f"  {GREEN}No anomalies detected.{RESET}")
 
@@ -103,6 +110,7 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
 # ---------------------------------------------------------------------------
 # JSON export
 # ---------------------------------------------------------------------------
+
 
 def export_json(result: AnalysisResult, path: str) -> None:
     """Write the analysis result as JSON to *path*."""

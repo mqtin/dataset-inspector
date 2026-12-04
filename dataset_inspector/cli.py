@@ -16,12 +16,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="Analyze a CSV dataset and detect common data issues before ML training.",
     )
     parser.add_argument(
-        "-i", "--input",
+        "-i",
+        "--input",
         required=True,
         help="Path to the CSV file to analyze.",
     )
     parser.add_argument(
-        "-t", "--target",
+        "-t",
+        "--target",
         default=None,
         help="Name of the target column (for class-imbalance check).",
     )
@@ -38,7 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export the report as JSON to the given path.",
     )
     parser.add_argument(
-        "-v", "--verbose",
+        "-v",
+        "--verbose",
         action="store_true",
         help="Enable debug logging.",
     )

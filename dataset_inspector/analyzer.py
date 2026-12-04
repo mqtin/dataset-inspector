@@ -16,9 +16,11 @@ logger = logging.getLogger(__name__)
 # Result containers
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class ColumnStats:
     """Descriptive statistics for a single numeric column."""
+
     name: str
     mean: float
     std: float
@@ -32,6 +34,7 @@ class ColumnStats:
 @dataclass
 class MissingInfo:
     """Missing-value summary for a single column."""
+
     column: str
     count: int
     percentage: float
@@ -40,6 +43,7 @@ class MissingInfo:
 @dataclass
 class AnomalyInfo:
     """Rows flagged as potential anomalies in a column."""
+
     column: str
     row_indices: list[int]
     method: str  # "iqr" or "zscore"
@@ -48,6 +52,7 @@ class AnomalyInfo:
 @dataclass
 class AnalysisResult:
     """Aggregated result of a full dataset analysis."""
+
     shape: tuple[int, int]
     dtypes: dict[str, str]
     basic_stats: list[ColumnStats] = field(default_factory=list)
@@ -79,6 +84,7 @@ class AnalysisResult:
 # Public analysis API
 # ---------------------------------------------------------------------------
 
+
 def load_csv(path: str) -> pd.DataFrame:
     """Read a CSV file into a DataFrame."""
     logger.info("Loading CSV from %s", path)
@@ -93,16 +99,18 @@ def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
     numeric = df.select_dtypes(include="number")
     for col in numeric.columns:
         s = numeric[col]
-        stats.append(ColumnStats(
-            name=col,
-            mean=float(s.mean()),
-            std=float(s.std()),
-            min=float(s.min()),
-            max=float(s.max()),
-            median=float(s.median()),
-            q25=float(s.quantile(0.25)),
-            q75=float(s.quantile(0.75)),
-        ))
+        stats.append(
+            ColumnStats(
+                name=col,
+                mean=float(s.mean()),
+                std=float(s.std()),
+                min=float(s.min()),
+                max=float(s.max()),
+                median=float(s.median()),
+                q25=float(s.quantile(0.25)),
+                q75=float(s.quantile(0.75)),
+            )
+        )
     return stats
 
 
@@ -112,11 +120,13 @@ def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
     for col in df.columns:
         n_missing = int(df[col].isna().sum())
         if n_missing > 0:
-            result.append(MissingInfo(
-                column=col,
-                count=n_missing,
-                percentage=round(n_missing / len(df) * 100, 2),
-            ))
+            result.append(
+                MissingInfo(
+                    column=col,
+                    count=n_missing,
+                    percentage=round(n_missing / len(df) * 100, 2),
+                )
+            )
     return result
 
 
@@ -144,10 +154,15 @@ def detect_class_imbalance(
     *threshold* is the maximum acceptable ratio of the minority class count to
     the majority class count.  A ratio below this value is flagged.
     """
-    candidates = [target] if target else [
-        c for c in df.select_dtypes(include=["object", "category", "bool"]).columns
-        if df[c].nunique() <= 20
-    ]
+    candidates = (
+        [target]
+        if target
+        else [
+            c
+            for c in df.select_dtypes(include=["object", "category", "bool"]).columns
+            if df[c].nunique() <= 20
+        ]
+    )
 
     results: dict[str, dict[str, Any]] = {}
     for col in candidates:
