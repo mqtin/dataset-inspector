@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
-from typing import TextIO
+from typing import Any, TextIO
 
 from dataset_inspector.analyzer import AnalysisResult
 
@@ -117,7 +118,18 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _json_safe(obj: Any) -> Any:
+    """Recursively replace NaN / ±inf (invalid in strict JSON) with ``None``."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    return obj
+
+
 def export_json(result: AnalysisResult, path: str) -> None:
-    """Write the analysis result as JSON to *path*."""
+    """Write the analysis result as strict JSON to *path* (NaN becomes ``null``)."""
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(result.to_dict(), f, indent=2, default=str)
+        json.dump(_json_safe(result.to_dict()), f, indent=2, default=str, allow_nan=False)

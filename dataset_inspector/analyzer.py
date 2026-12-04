@@ -140,6 +140,10 @@ def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
     numeric = df.select_dtypes(include="number")
     for col in numeric.columns:
         s = numeric[col]
+        if s.notna().sum() == 0:  # all-missing column: nothing to compute
+            nan = float("nan")
+            stats.append(ColumnStats(col, nan, nan, nan, nan, nan, nan, nan))
+            continue
         stats.append(
             ColumnStats(
                 name=col,
@@ -299,14 +303,18 @@ def analyze(
 
     work = df.drop(columns=list(ignored))
     dup_count, dup_pairs = detect_duplicates(work)
+    # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        basic_stats = compute_basic_stats(work)
+        anomalies = detect_anomalies(work, method=anomaly_method)
     return AnalysisResult(
         shape=df.shape,
         dtypes={c: str(d) for c, d in df.dtypes.items()},
-        basic_stats=compute_basic_stats(work),
+        basic_stats=basic_stats,
         missing=detect_missing(df),
         duplicate_row_count=dup_count,
         duplicate_pairs=dup_pairs,
         class_imbalance=detect_class_imbalance(work, target=target),
-        anomalies=detect_anomalies(work, method=anomaly_method),
+        anomalies=anomalies,
         ignored_columns=ignored,
     )
