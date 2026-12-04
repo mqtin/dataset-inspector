@@ -39,3 +39,10 @@ def test_cli_ignore_cols_unknown_column_errors(sample_csv, capsys):
         main(["--input", str(sample_csv), "--ignore-cols", "nope"])
     assert exc.value.code == 1
     assert "nope" in capsys.readouterr().err
+
+
+def test_cli_unknown_target_exits_with_error(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--target", "nope"])
+    assert exc.value.code == 1
+    assert "Target column not found" in capsys.readouterr().err

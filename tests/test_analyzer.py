@@ -147,3 +147,18 @@ def test_analyze_unknown_ignore_col_raises():
 def test_anomalies_skip_binary_columns(method):
     data = pd.DataFrame({"flag": [0] * 95 + [1] * 5, "b": [False] * 95 + [True] * 5})
     assert detect_anomalies(data, method=method) == []
+
+
+def test_class_imbalance_unknown_target_raises(df):
+    with pytest.raises(ValueError, match="nope"):
+        detect_class_imbalance(df, target="nope")
+
+
+def test_analyze_unknown_target_raises(df):
+    with pytest.raises(ValueError, match="nope"):
+        analyze(df, target="nope")
+
+
+def test_analyze_target_cannot_be_ignored(df):
+    with pytest.raises(ValueError, match="cannot be ignored"):
+        analyze(df, target="cat", ignore_cols=["cat"])

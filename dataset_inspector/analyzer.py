@@ -199,7 +199,7 @@ def detect_class_imbalance(
     """
     candidates = (
         [target]
-        if target
+        if target is not None
         else [
             c
             for c in df.select_dtypes(include=["object", "string", "category", "bool"]).columns
@@ -207,11 +207,11 @@ def detect_class_imbalance(
         ]
     )
 
+    if target is not None and target not in df.columns:
+        raise ValueError(f"Target column not found in dataset: {target}")
+
     results: dict[str, dict[str, Any]] = {}
     for col in candidates:
-        if col not in df.columns:
-            logger.warning("Target column '%s' not found – skipping imbalance check.", col)
-            continue
         counts = df[col].value_counts()
         if len(counts) < 2:
             continue
@@ -280,6 +280,10 @@ def analyze(
     They are still listed in dtypes and checked for missing values.
     """
     logger.info("Starting analysis …")
+    if target is not None and target not in df.columns:
+        raise ValueError(f"Target column not found in dataset: {target}")
+    if target is not None and target in (ignore_cols or []):
+        raise ValueError(f"Target column cannot be ignored: {target}")
     ignored: dict[str, str] = {}
     unknown = [c for c in ignore_cols or [] if c not in df.columns]
     if unknown:
