@@ -28,3 +28,12 @@ def test_export_json_replaces_inf_with_null(tmp_path):
     export_json(analyze(data), str(out))
     report = _strict_load(out)
     assert report["basic_stats"][0]["max"] is None
+
+
+def test_export_json_keeps_all_anomaly_rows(tmp_path):
+    values = list(range(100)) + [10_000 + i for i in range(30)]
+    out = tmp_path / "report.json"
+    export_json(analyze(pd.DataFrame({"v": values})), str(out))
+    anomaly = _strict_load(out)["anomalies"][0]
+    assert anomaly["count"] == 30
+    assert len(anomaly["row_indices"]) == 30

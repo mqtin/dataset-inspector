@@ -76,10 +76,7 @@ class AnalysisResult:
             "ignored_columns": self.ignored_columns,
             "duplicate_pairs": self.duplicate_pairs,
             "class_imbalance": self.class_imbalance,
-            "anomalies": [
-                {**vars(a), "row_indices": a.row_indices[:20]}  # cap for readability
-                for a in self.anomalies
-            ],
+            "anomalies": [{**vars(a), "count": len(a.row_indices)} for a in self.anomalies],
         }
 
 
