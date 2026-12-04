@@ -162,3 +162,12 @@ def test_analyze_unknown_target_raises(df):
 def test_analyze_target_cannot_be_ignored(df):
     with pytest.raises(ValueError, match="cannot be ignored"):
         analyze(df, target="cat", ignore_cols=["cat"])
+
+
+@pytest.mark.parametrize("method", ["iqr", "zscore"])
+def test_anomaly_rows_are_positions_not_index_labels(method):
+    values = [float(i % 7) for i in range(60)] + [1000.0]
+    data = pd.DataFrame({"v": values}, index=[f"r{i}" for i in range(61)])
+    data.iloc[3, 0] = None  # NaN must not shift positions
+    anomalies = detect_anomalies(data, method=method)
+    assert anomalies[0].row_indices == [60]

@@ -9,7 +9,7 @@ def test_cli_prints_report(sample_csv, capsys):
     main(["--input", str(sample_csv)])
     out = capsys.readouterr().out
     assert "Dataset Inspector" in out
-    assert "Rows   : 20" in out
+    assert "Rows   : 20 " in out
 
 
 def test_cli_json_export(sample_csv, tmp_path, capsys):

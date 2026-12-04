@@ -46,7 +46,7 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
 
     # --- Shape & dtypes ---
     p(_header("Dataset Overview"))
-    p(f"  Rows   : {result.shape[0]}")
+    p(f"  Rows   : {result.shape[0]}  (row numbers below are 0-based, header excluded)")
     p(f"  Columns: {result.shape[1]}")
     p("  Column types:")
     for col, dtype in result.dtypes.items():

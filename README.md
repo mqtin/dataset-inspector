@@ -52,6 +52,9 @@ python -m dataset_inspector --input data.csv --keep-id-cols  # disable the autom
 python -m dataset_inspector --input data.csv -v
 ```
 
+Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
+row `0` is the first line after the header (line 2 of a CSV file).
+
 ## Project structure
 
 ```

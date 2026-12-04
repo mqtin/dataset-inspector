@@ -46,7 +46,7 @@ class AnomalyInfo:
     """Rows flagged as potential anomalies in a column."""
 
     column: str
-    row_indices: list[int]
+    row_indices: list[int]  # 0-based row positions, header excluded
     method: str  # "iqr" or "zscore"
 
 
@@ -59,6 +59,7 @@ class AnalysisResult:
     basic_stats: list[ColumnStats] = field(default_factory=list)
     missing: list[MissingInfo] = field(default_factory=list)
     duplicate_row_count: int = 0
+    # (first occurrence, duplicate) as 0-based row positions, header excluded
     duplicate_pairs: list[tuple[int, int]] = field(default_factory=list)
     class_imbalance: dict[str, dict[str, Any]] | None = None
     anomalies: list[AnomalyInfo] = field(default_factory=list)
@@ -246,20 +247,23 @@ def detect_anomalies(
     numeric = df.select_dtypes(include="number", exclude="bool")
 
     for col in numeric.columns:
-        s = numeric[col].dropna()
+        full = numeric[col]
+        s = full.dropna()
         if s.nunique() <= 2:
             continue
 
+        # Masks are computed on the full column (NaN compares False) so that
+        # flagged rows are reported as positions, whatever the DataFrame index.
         if method == "iqr":
             q1, q3 = float(s.quantile(0.25)), float(s.quantile(0.75))
             iqr = q3 - q1
             lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
-            mask = (s < lower) | (s > upper)
-        elif method == "zscore":
-            z = np.abs((s - s.mean()) / s.std())
+            mask = (full < lower) | (full > upper)
+        else:
+            z = np.abs((full - s.mean()) / s.std())
             mask = z > z_threshold
 
-        flagged = s[mask].index.tolist()
+        flagged = [int(i) for i in np.flatnonzero(mask.to_numpy(dtype=bool, na_value=False))]
         if flagged:
             anomalies.append(AnomalyInfo(column=col, row_indices=flagged, method=method))
 
