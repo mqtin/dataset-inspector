@@ -29,7 +29,8 @@ package build on every PR to `dev`/`main` and every push to `dev`.
 
 ## Releasing
 
-1. On `dev`, bump `__version__` in `dataset_inspector/__init__.py`.
+1. On `dev`, bump `__version__` in `dataset_inspector/__init__.py` and move the
+   `[Unreleased]` entries of `CHANGELOG.md` under the new version with today's date.
 2. Open a PR `dev` → `main` and merge it once CI is green.
 3. `.github/workflows/release.yml` then:
    - runs the full CI again,
