@@ -234,13 +234,19 @@ def detect_anomalies(
     Supports two methods:
     - ``iqr``:  values outside [Q1 - 1.5*IQR, Q3 + 1.5*IQR]
     - ``zscore``: absolute z-score > *z_threshold*
+
+    Boolean and binary (two distinct values or fewer) columns are skipped: they
+    are flags or labels, and their rarer value is not an outlier.
     """
+    if method not in ("iqr", "zscore"):
+        raise ValueError(f"Unknown anomaly method: {method!r}")
+
     anomalies: list[AnomalyInfo] = []
-    numeric = df.select_dtypes(include="number")
+    numeric = df.select_dtypes(include="number", exclude="bool")
 
     for col in numeric.columns:
         s = numeric[col].dropna()
-        if s.empty:
+        if s.nunique() <= 2:
             continue
 
         if method == "iqr":
@@ -251,8 +257,6 @@ def detect_anomalies(
         elif method == "zscore":
             z = np.abs((s - s.mean()) / s.std())
             mask = z > z_threshold
-        else:
-            raise ValueError(f"Unknown anomaly method: {method!r}")
 
         flagged = s[mask].index.tolist()
         if flagged:

@@ -56,7 +56,7 @@ def test_anomalies_iqr(df):
 
 
 def test_anomalies_zscore():
-    data = pd.DataFrame({"v": [0.0] * 50 + [100.0]})
+    data = pd.DataFrame({"v": [0.0, 1.0] * 25 + [100.0]})
     anomalies = detect_anomalies(data, method="zscore")
     assert anomalies[0].row_indices == [50]
 
@@ -141,3 +141,9 @@ def test_analyze_user_ignore_cols():
 def test_analyze_unknown_ignore_col_raises():
     with pytest.raises(ValueError, match="nope"):
         analyze(pd.DataFrame({"a": [1]}), ignore_cols=["nope"])
+
+
+@pytest.mark.parametrize("method", ["iqr", "zscore"])
+def test_anomalies_skip_binary_columns(method):
+    data = pd.DataFrame({"flag": [0] * 95 + [1] * 5, "b": [False] * 95 + [True] * 5})
+    assert detect_anomalies(data, method=method) == []
