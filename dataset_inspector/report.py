@@ -37,8 +37,8 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     """Print a formatted analysis report to *file* (default stdout)."""
     out = file or sys.stdout
 
-    def p(*args: object, **kw: object) -> None:
-        print(*args, file=out, **kw)  # type: ignore[arg-type]
+    def p(*args: object) -> None:
+        print(*args, file=out)
 
     p(f"\n{BOLD}{'═' * 60}{RESET}")
     p(f"{BOLD}  Dataset Inspector – Analysis Report{RESET}")

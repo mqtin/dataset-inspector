@@ -19,12 +19,12 @@ git switch dev && git pull
 git switch -c feat/my-feature
 # ... code ...
 pip install -e ".[dev]"
-ruff check . && ruff format --check . && pytest
+ruff check . && ruff format --check . && mypy && pytest
 git push -u origin feat/my-feature
 gh pr create --base dev
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, tests (Python 3.10 to 3.14, plus Windows and macOS) and a
+CI (`.github/workflows/ci.yml`) runs lint and type checks (ruff, mypy --strict), tests (Python 3.10 to 3.14, plus Windows and macOS) and a
 package build on every PR to `dev`/`main` and every push to `dev`.
 
 ## Releasing

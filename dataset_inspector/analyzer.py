@@ -310,7 +310,7 @@ def analyze(
         anomalies = detect_anomalies(work, method=anomaly_method)
     return AnalysisResult(
         shape=df.shape,
-        dtypes={c: str(d) for c, d in df.dtypes.items()},
+        dtypes={str(c): str(d) for c, d in df.dtypes.items()},
         basic_stats=basic_stats,
         missing=detect_missing(df),
         duplicate_row_count=dup_count,
