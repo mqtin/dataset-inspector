@@ -171,3 +171,42 @@ def test_anomaly_rows_are_positions_not_index_labels(method):
     data.iloc[3, 0] = None  # NaN must not shift positions
     anomalies = detect_anomalies(data, method=method)
     assert anomalies[0].row_indices == [60]
+
+
+def test_imbalance_threshold_is_configurable():
+    data = pd.DataFrame({"y": ["a"] * 6 + ["b"] * 4})  # ratio 0.667
+    assert analyze(data, target="y").class_imbalance is None
+    assert analyze(data, target="y", imbalance_threshold=0.8).class_imbalance is not None
+
+
+def test_max_categories_is_configurable():
+    data = pd.DataFrame({"c": ["a"] * 20 + ["b", "c", "d"]})
+    assert analyze(data).class_imbalance is not None
+    assert analyze(data, max_categories=3).class_imbalance is None
+
+
+def test_iqr_factor_is_configurable():
+    data = pd.DataFrame({"v": [float(i) for i in range(20)] + [35.0]})
+    assert analyze(data).anomalies != []
+    assert analyze(data, iqr_factor=3.0).anomalies == []
+
+
+def test_z_threshold_is_configurable():
+    data = pd.DataFrame({"v": [0.0, 1.0] * 25 + [10.0]})
+    assert analyze(data, anomaly_method="zscore").anomalies != []
+    assert analyze(data, anomaly_method="zscore", z_threshold=10.0).anomalies == []
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"imbalance_threshold": 0},
+        {"imbalance_threshold": 1.5},
+        {"max_categories": 1},
+        {"iqr_factor": 0},
+        {"z_threshold": -1},
+    ],
+)
+def test_invalid_thresholds_raise(df, kwargs):
+    with pytest.raises(ValueError):
+        analyze(df, **kwargs)

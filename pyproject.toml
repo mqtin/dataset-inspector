@@ -45,10 +45,15 @@ version = { attr = "dataset_inspector.__version__" }
 [tool.setuptools.packages.find]
 include = ["dataset_inspector*"]
 
+[tool.setuptools.package-data]
+dataset_inspector = ["py.typed"]
+
 [project.optional-dependencies]
 dev = [
   "pytest>=7",
   "ruff>=0.6",
+  "mypy>=1.10",
+  "pandas-stubs",
 ]
 
 [tool.pytest.ini_options]
@@ -62,3 +67,8 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "RUF"]
 ignore = ["RUF001", "RUF002"]  # en dashes in user-facing strings are intentional
+
+[tool.mypy]
+packages = ["dataset_inspector"]
+python_version = "3.10"
+strict = true
