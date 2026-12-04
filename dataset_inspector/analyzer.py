@@ -132,14 +132,16 @@ def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
 
 def detect_duplicates(df: pd.DataFrame) -> tuple[int, list[tuple[int, int]]]:
     """Return the count of duplicated rows and the (original, duplicate) index pairs."""
-    pairs: list[tuple[int, int]] = []
-    seen: dict[int, int] = {}  # hash -> first-seen positional index
-    for pos, row_hash in enumerate(pd.util.hash_pandas_object(df, index=False)):
-        h = int(row_hash)
-        if h in seen:
-            pairs.append((seen[h], pos))
-        else:
-            seen[h] = pos
+    if df.empty or df.shape[1] == 0:
+        return 0, []
+    # Group identical rows exactly (no hash-collision risk); NaN == NaN here.
+    group_ids = df.groupby(list(df.columns), dropna=False, sort=False).ngroup().to_numpy()
+    positions = np.arange(len(df))
+    is_dup = pd.Series(group_ids).duplicated(keep="first").to_numpy()
+    if not is_dup.any():
+        return 0, []
+    first_pos = pd.Series(positions).groupby(group_ids).transform("min").to_numpy()
+    pairs = [(int(first_pos[p]), int(p)) for p in positions[is_dup]]
     return len(pairs), pairs
 
 

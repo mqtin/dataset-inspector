@@ -75,3 +75,21 @@ def test_class_imbalance_detects_string_dtype_columns():
     data = pd.DataFrame({"c": pd.Series(["a"] * 9 + ["b"], dtype="string")})
     result = detect_class_imbalance(data)
     assert result is not None and "c" in result
+
+
+def test_duplicates_treat_nan_as_equal():
+    data = pd.DataFrame({"a": [1.0, None, None], "b": ["x", "y", "y"]})
+    assert detect_duplicates(data) == (1, [(1, 2)])
+
+
+def test_duplicates_are_exact_not_hash_based(monkeypatch):
+    # Force every row to hash to the same value: distinct rows must not be paired.
+    monkeypatch.setattr(
+        pd.util, "hash_pandas_object", lambda df, index=False: pd.Series([0] * len(df))
+    )
+    data = pd.DataFrame({"a": [1, 2, 3]})
+    assert detect_duplicates(data) == (0, [])
+
+
+def test_duplicates_empty_dataframe():
+    assert detect_duplicates(pd.DataFrame()) == (0, [])
