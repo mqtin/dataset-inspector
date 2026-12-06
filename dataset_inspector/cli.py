@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import sys
 
 from dataset_inspector.analyzer import (
@@ -151,6 +152,11 @@ def main(argv: list[str] | None = None) -> None:
     """Entry point for the CLI."""
     args = build_parser().parse_args(argv)
     logger = setup_logging(verbose=args.verbose)
+    # The report uses box-drawing characters and may contain any column name. When
+    # stdout is redirected on Windows its encoding is a legacy code page (cp1252…)
+    # that cannot encode them: replace those characters instead of crashing.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
 
     try:
         df = load_csv(args.input)

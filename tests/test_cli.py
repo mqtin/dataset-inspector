@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 
@@ -157,3 +158,13 @@ def test_module_entry_point_exit_codes(tmp_path, clean_csv):
     assert run("--input", str(dup), "--fail-on", "duplicates") == EXIT_ISSUES
     assert run("--input", str(tmp_path / "nope.csv")) == EXIT_ERROR
     assert run("--input", str(dup), "--fail-on", "nope") == 2
+
+
+def test_report_does_not_crash_on_legacy_stdout_encoding(sample_csv):
+    # On Windows, a redirected stdout uses a legacy code page (cp1252…) that cannot
+    # encode the report's box-drawing characters.
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    cmd = [sys.executable, "-m", "dataset_inspector", "--input", str(sample_csv)]
+    proc = subprocess.run(cmd, capture_output=True, env=env)
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+    assert b"Dataset Inspector" in proc.stdout
