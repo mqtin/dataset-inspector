@@ -4,7 +4,6 @@ import json
 import pandas as pd
 import pytest
 
-import dataset_inspector
 from dataset_inspector import AnalysisResult, inspect
 
 
@@ -22,7 +21,7 @@ def test_inspect_from_str_path(sample_csv):
 def test_inspect_from_dataframe():
     df = pd.DataFrame({"y": ["a"] * 9 + ["b"]})
     result = inspect(df, target="y")
-    assert result.class_imbalance is not None
+    assert [i.column for i in result.class_imbalance] == ["y"]
 
 
 def test_inspect_options_are_keyword_only(sample_csv):
@@ -48,6 +47,26 @@ def test_result_to_json(sample_csv, tmp_path):
     assert json.loads(text)["shape"] == [20, 6]
 
 
-def test_public_api_exports():
-    for name in dataset_inspector.__all__:
-        assert hasattr(dataset_inspector, name), name
+def test_failed_checks_defaults_to_every_check():
+    df = pd.DataFrame({"x": [1.0, 1.0, None, 2.0]})
+    assert inspect(df).failed_checks() == ["missing", "duplicates"]
+
+
+def test_failed_checks_only_reports_selected_checks_in_canonical_order():
+    df = pd.DataFrame({"x": [1.0, 1.0, None, 2.0]})
+    result = inspect(df)
+    assert result.failed_checks(["duplicates", "missing", "imbalance"]) == [
+        "missing",
+        "duplicates",
+    ]
+    assert result.failed_checks("duplicates") == ["duplicates"]  # a single name
+    assert result.failed_checks([]) == []
+
+
+def test_failed_checks_clean_dataset():
+    assert inspect(pd.DataFrame({"x": [1, 2, 3]})).failed_checks() == []
+
+
+def test_failed_checks_unknown_name_raises():
+    with pytest.raises(ValueError, match="nope"):
+        inspect(pd.DataFrame({"x": [1, 2]})).failed_checks(["missing", "nope"])

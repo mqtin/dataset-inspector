@@ -40,14 +40,21 @@ def test_no_duplicates(df):
 
 
 def test_class_imbalance_auto_detects_categorical(df):
-    result = detect_class_imbalance(df)
-    assert result is not None
-    assert result["cat"]["minority_majority_ratio"] == pytest.approx(1 / 9, abs=1e-4)
+    (info,) = detect_class_imbalance(df)
+    assert info.column == "cat"
+    assert info.minority_majority_ratio == pytest.approx(1 / 9, abs=1e-4)
+    assert info.value_counts == {"a": 9, "b": 1}
 
 
-def test_class_imbalance_balanced_returns_none():
+def test_class_imbalance_balanced_returns_empty_list():
     data = pd.DataFrame({"y": ["a", "b"] * 10})
-    assert detect_class_imbalance(data, target="y") is None
+    assert detect_class_imbalance(data, target="y") == []
+
+
+def test_class_imbalance_value_counts_keys_are_strings_most_frequent_first():
+    data = pd.DataFrame({"y": [1] + [0] * 9})
+    (info,) = detect_class_imbalance(data, target="y")
+    assert list(info.value_counts.items()) == [("0", 9), ("1", 1)]
 
 
 def test_anomalies_iqr(df):
@@ -74,8 +81,7 @@ def test_analyze_to_dict_roundtrip(df):
 
 def test_class_imbalance_detects_string_dtype_columns():
     data = pd.DataFrame({"c": pd.Series(["a"] * 9 + ["b"], dtype="string")})
-    result = detect_class_imbalance(data)
-    assert result is not None and "c" in result
+    assert [i.column for i in detect_class_imbalance(data)] == ["c"]
 
 
 def test_duplicates_treat_nan_as_equal():
@@ -175,14 +181,14 @@ def test_anomaly_rows_are_positions_not_index_labels(method):
 
 def test_imbalance_threshold_is_configurable():
     data = pd.DataFrame({"y": ["a"] * 6 + ["b"] * 4})  # ratio 0.667
-    assert analyze(data, target="y").class_imbalance is None
-    assert analyze(data, target="y", imbalance_threshold=0.8).class_imbalance is not None
+    assert analyze(data, target="y").class_imbalance == []
+    assert analyze(data, target="y", imbalance_threshold=0.8).class_imbalance
 
 
 def test_max_categories_is_configurable():
     data = pd.DataFrame({"c": ["a"] * 20 + ["b", "c", "d"]})
-    assert analyze(data).class_imbalance is not None
-    assert analyze(data, max_categories=3).class_imbalance is None
+    assert analyze(data).class_imbalance
+    assert analyze(data, max_categories=3).class_imbalance == []
 
 
 def test_iqr_factor_is_configurable():

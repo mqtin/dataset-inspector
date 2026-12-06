@@ -46,7 +46,7 @@ version = { attr = "dataset_inspector.__version__" }
 include = ["dataset_inspector*"]
 
 [tool.setuptools.package-data]
-dataset_inspector = ["py.typed"]
+dataset_inspector = ["py.typed", "report.schema.json"]
 
 [project.optional-dependencies]
 dev = [
@@ -54,6 +54,7 @@ dev = [
   "ruff>=0.6",
   "mypy>=1.10",
   "pandas-stubs",
+  "jsonschema>=4.18",
 ]
 
 [tool.pytest.ini_options]

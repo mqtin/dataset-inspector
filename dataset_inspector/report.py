@@ -90,12 +90,12 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     # --- Class imbalance ---
     p(_header("Class Imbalance"))
     if result.class_imbalance:
-        for col, info in result.class_imbalance.items():
+        for info in result.class_imbalance:
             p(
-                f"  {YELLOW}Column '{col}' is imbalanced "
-                f"(minority/majority ratio = {info['minority_majority_ratio']}):{RESET}"
+                f"  {YELLOW}Column '{info.column}' is imbalanced "
+                f"(minority/majority ratio = {info.minority_majority_ratio}):{RESET}"
             )
-            for val, cnt in info["value_counts"].items():
+            for val, cnt in info.value_counts.items():
                 p(f"    {val}: {cnt}")
     else:
         p(f"  {GREEN}No class imbalance detected.{RESET}")

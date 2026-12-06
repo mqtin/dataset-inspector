@@ -10,6 +10,27 @@ uses [Semantic Versioning](https://semver.org/).
 - `--fail-on CHECKS` for CI: exit with code 3 when one of the given checks (`missing`,
   `duplicates`, `imbalance`, `anomalies`, or `all`) finds an issue. Errors still exit with
   code 1, invalid arguments with code 2.
+- `AnalysisResult.failed_checks(checks)`: the `--fail-on` logic for Python users, returns the
+  checks that found an issue.
+- JSON report: `schema_version` key (`1`), and a JSON Schema of the report shipped with the
+  package (`dataset_inspector/report.schema.json`).
+- `ImbalanceInfo` dataclass for class-imbalance results.
+- README: "JSON report" and "Stability" sections describing what semantic versioning covers.
+
+### Changed
+- **Breaking:** `AnalysisResult.class_imbalance` is a list of `ImbalanceInfo`
+  (`column`, `value_counts`, `minority_majority_ratio`), empty when no column is imbalanced. It
+  was a dict keyed by column, or `None`. In the JSON report, `class_imbalance` is a list of
+  objects (was an object or `null`) and the always-true `imbalanced` key is gone;
+  `value_counts` keys are strings, most frequent class first.
+  Migration: `for info in result.class_imbalance: info.column, info.value_counts`.
+
+### Removed
+- **Breaking:** `dataset_inspector` no longer exports `analyze`, `load_csv`,
+  `detect_id_columns`, `print_report`, `to_json` and `export_json`. Use `inspect()` and the
+  `AnalysisResult` methods: `inspect(df_or_path, ...)`, `result.print_report()`,
+  `result.to_json(path)`. The public API is now `inspect`, `AnalysisResult`, `ColumnStats`,
+  `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo` and `__version__`.
 
 ### Fixed
 - On Windows, the CLI crashed with `UnicodeEncodeError` (exit code 1) when its output was

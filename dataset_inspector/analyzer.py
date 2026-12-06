@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
@@ -12,6 +13,13 @@ import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+# Version of the JSON report layout (``AnalysisResult.to_dict()``). Bumped only on a
+# breaking change to existing keys; adding a key keeps the version.
+SCHEMA_VERSION = 1
+
+# Checks accepted by ``AnalysisResult.failed_checks()`` and the CLI's --fail-on.
+CHECKS = ("missing", "duplicates", "imbalance", "anomalies")
 
 
 # ---------------------------------------------------------------------------
@@ -52,6 +60,16 @@ class AnomalyInfo:
 
 
 @dataclass
+class ImbalanceInfo:
+    """A column whose minority/majority class count ratio is below the threshold."""
+
+    column: str
+    # class -> count, most frequent first; classes are written as strings (str(value))
+    value_counts: dict[str, int]
+    minority_majority_ratio: float  # rounded to 4 decimals
+
+
+@dataclass
 class AnalysisResult:
     """Aggregated result of a full dataset analysis."""
 
@@ -62,7 +80,7 @@ class AnalysisResult:
     duplicate_row_count: int = 0
     # (first occurrence, duplicate) as 0-based row positions, header excluded
     duplicate_pairs: list[tuple[int, int]] = field(default_factory=list)
-    class_imbalance: dict[str, dict[str, Any]] | None = None
+    class_imbalance: list[ImbalanceInfo] = field(default_factory=list)
     anomalies: list[AnomalyInfo] = field(default_factory=list)
     ignored_columns: dict[str, str] = field(default_factory=dict)  # column -> reason
 
@@ -81,10 +99,38 @@ class AnalysisResult:
             export_json(self, path)
         return to_json(self)
 
+    def failed_checks(self, checks: str | Iterable[str] = CHECKS) -> list[str]:
+        """Return the checks among *checks* that found an issue.
+
+        *checks* is one name or several among ``"missing"``, ``"duplicates"``,
+        ``"imbalance"`` and ``"anomalies"`` (default: all of them).  The result keeps
+        that canonical order, so ``result.failed_checks() == []`` means a clean dataset::
+
+            >>> result.failed_checks(["missing", "duplicates"])
+            ['duplicates']
+
+        Raises:
+            ValueError: unknown check name.
+        """
+        names = {checks} if isinstance(checks, str) else set(checks)
+        unknown = sorted(names.difference(CHECKS))
+        if unknown:
+            raise ValueError(
+                f"Unknown check(s): {', '.join(unknown)} (choose from {', '.join(CHECKS)})"
+            )
+        found = {
+            "missing": bool(self.missing),
+            "duplicates": self.duplicate_row_count > 0,
+            "imbalance": bool(self.class_imbalance),
+            "anomalies": bool(self.anomalies),
+        }
+        return [c for c in CHECKS if c in names and found[c]]
+
     # ----- serialisation helpers ----- #
     def to_dict(self) -> dict[str, Any]:
         """Return a plain-dict representation suitable for JSON export."""
         return {
+            "schema_version": SCHEMA_VERSION,
             "shape": list(self.shape),
             "dtypes": self.dtypes,
             "basic_stats": [vars(s) for s in self.basic_stats],
@@ -92,7 +138,7 @@ class AnalysisResult:
             "duplicate_row_count": self.duplicate_row_count,
             "ignored_columns": self.ignored_columns,
             "duplicate_pairs": self.duplicate_pairs,
-            "class_imbalance": self.class_imbalance,
+            "class_imbalance": [vars(i) for i in self.class_imbalance],
             "anomalies": [{**vars(a), "count": len(a.row_indices)} for a in self.anomalies],
         }
 
@@ -215,7 +261,7 @@ def detect_class_imbalance(
     target: str | None = None,
     threshold: float = DEFAULT_IMBALANCE_THRESHOLD,
     max_categories: int = DEFAULT_MAX_CATEGORIES,
-) -> dict[str, dict[str, Any]] | None:
+) -> list[ImbalanceInfo]:
     """Check for class imbalance on the *target* column.
 
     If *target* is ``None`` the function scans object / category columns with
@@ -223,7 +269,8 @@ def detect_class_imbalance(
     look imbalanced.
 
     *threshold* is the maximum acceptable ratio of the minority class count to
-    the majority class count.  A ratio below this value is flagged.
+    the majority class count.  A ratio below this value is flagged.  Returns an
+    empty list when no column is imbalanced.
     """
     candidates = (
         [target]
@@ -238,20 +285,21 @@ def detect_class_imbalance(
     if target is not None and target not in df.columns:
         raise ValueError(f"Target column not found in dataset: {target}")
 
-    results: dict[str, dict[str, Any]] = {}
+    results: list[ImbalanceInfo] = []
     for col in candidates:
         counts = df[col].value_counts()
         if len(counts) < 2:
             continue
         ratio = float(counts.min() / counts.max())
         if ratio < threshold:
-            results[col] = {
-                "value_counts": counts.to_dict(),
-                "minority_majority_ratio": round(ratio, 4),
-                "imbalanced": True,
-            }
-
-    return results if results else None
+            results.append(
+                ImbalanceInfo(
+                    column=col,
+                    value_counts={str(k): int(v) for k, v in counts.items()},
+                    minority_majority_ratio=round(ratio, 4),
+                )
+            )
+    return results
 
 
 def detect_anomalies(
