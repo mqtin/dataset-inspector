@@ -25,6 +25,7 @@ A lightweight CLI tool to quickly analyze CSV datasets and detect common issues 
 - **Anomaly detection** – IQR or z-score based outlier flagging
 - **Terminal report** – clean, colour-coded output
 - **JSON export** – optional machine-readable report
+- **CI-friendly exit codes** – `--fail-on` makes the command fail when chosen checks find issues
 
 ## Installation
 
@@ -58,6 +59,30 @@ python -m dataset_inspector --input data.csv \
 # Enable verbose / debug logging
 python -m dataset_inspector --input data.csv -v
 ```
+
+## Use in CI
+
+By default the exit code does not depend on what the report finds. Pass `--fail-on` to make the
+command fail when some checks find an issue, for example to block a pipeline on a bad dataset:
+
+```bash
+dataset-inspector --input data.csv --fail-on missing,duplicates
+dataset-inspector --input data.csv --target label --fail-on all --json report.json
+```
+
+`--fail-on` takes a comma-separated list of `missing`, `duplicates`, `imbalance`, `anomalies`,
+or `all`. The report is still printed and the JSON file still written; the failed checks are
+listed on stderr.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Success: no issue found by the checks given to `--fail-on` (or no `--fail-on`) |
+| `1` | Error: the file could not be read, or an option value is invalid (unknown column, threshold out of range) |
+| `2` | Invalid command-line arguments (including an unknown `--fail-on` check) |
+| `3` | At least one check given to `--fail-on` found an issue |
+
+`anomalies` flags statistical outliers, which most real datasets have: tune `--iqr-factor` or
+`--z-threshold`, or leave it out of `--fail-on`, if it fails too often.
 
 ## Python API
 

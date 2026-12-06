@@ -1,8 +1,10 @@
 import json
+import subprocess
+import sys
 
 import pytest
 
-from dataset_inspector.cli import main
+from dataset_inspector.cli import EXIT_ERROR, EXIT_ISSUES, main
 
 
 def test_cli_prints_report(sample_csv, capsys):
@@ -62,3 +64,96 @@ def test_cli_invalid_threshold_exits_with_error(sample_csv, capsys):
         main(["--input", str(sample_csv), "--iqr-factor", "0"])
     assert exc.value.code == 1
     assert "iqr_factor" in capsys.readouterr().err
+
+
+# --- --fail-on and exit codes ---------------------------------------------
+
+
+@pytest.fixture
+def clean_csv(tmp_path):
+    csv = tmp_path / "clean.csv"
+    csv.write_text("x,y\n1,a\n2,b\n3,a\n4,b\n")
+    return csv
+
+
+def test_cli_without_fail_on_returns_normally_despite_issues(sample_csv, capsys):
+    # sample.csv has missing values, a duplicate row and anomalies.
+    main(["--input", str(sample_csv)])
+    assert "Failed checks" not in capsys.readouterr().err
+
+
+def test_cli_fail_on_clean_dataset_returns_normally(clean_csv, capsys):
+    main(["--input", str(clean_csv), "--fail-on", "all"])
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("content", "check"),
+    [
+        ("x,y\n1,a\n,b\n3,c\n", "missing"),
+        ("x\n1\n1\n2\n", "duplicates"),
+        ("y\n" + "a\n" * 9 + "b\n", "imbalance"),
+        ("x\n" + "".join(f"{i}\n" for i in range(1, 10)) + "1000\n", "anomalies"),
+    ],
+)
+def test_cli_fail_on_each_check(tmp_path, capsys, content, check):
+    csv = tmp_path / "d.csv"
+    csv.write_text(content)
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(csv), "--fail-on", check])
+    assert exc.value.code == EXIT_ISSUES
+    assert f"Failed checks (--fail-on): {check} (" in capsys.readouterr().err
+
+
+def test_cli_fail_on_ignores_unselected_checks(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("x\n1\n1\n2\n")  # duplicates only
+    main(["--input", str(csv), "--fail-on", "missing,anomalies,imbalance"])
+    assert capsys.readouterr().err == ""
+
+
+def test_cli_fail_on_lists_every_failed_check(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--fail-on", "duplicates, MISSING,duplicates"])
+    assert exc.value.code == EXIT_ISSUES
+    err = capsys.readouterr().err
+    assert "missing (" in err
+    assert "duplicates (1 duplicate row(s))" in err
+
+
+def test_cli_fail_on_still_prints_report_and_writes_json(sample_csv, tmp_path, capsys):
+    out_path = tmp_path / "report.json"
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--fail-on", "all", "--json", str(out_path)])
+    assert exc.value.code == EXIT_ISSUES
+    assert "Dataset Inspector" in capsys.readouterr().out
+    assert json.loads(out_path.read_text())["duplicate_row_count"] == 1
+
+
+@pytest.mark.parametrize("value", ["nope", "missing,nope", "", " , "])
+def test_cli_fail_on_invalid_value_is_a_usage_error(sample_csv, capsys, value):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--fail-on", value])
+    assert exc.value.code == 2
+    assert "--fail-on" in capsys.readouterr().err
+
+
+def test_cli_errors_keep_exit_code_1_with_fail_on(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(tmp_path / "missing.csv"), "--fail-on", "all"])
+    assert exc.value.code == EXIT_ERROR
+
+
+def test_module_entry_point_exit_codes(tmp_path, clean_csv):
+    dup = tmp_path / "dup.csv"
+    dup.write_text("x\n1\n1\n2\n")
+
+    def run(*args):
+        cmd = [sys.executable, "-m", "dataset_inspector", *args]
+        return subprocess.run(cmd, capture_output=True, text=True).returncode
+
+    assert run("--input", str(clean_csv), "--fail-on", "all") == 0
+    assert run("--input", str(dup)) == 0
+    assert run("--input", str(dup), "--fail-on", "duplicates") == EXIT_ISSUES
+    assert run("--input", str(tmp_path / "nope.csv")) == EXIT_ERROR
+    assert run("--input", str(dup), "--fail-on", "nope") == 2

@@ -6,6 +6,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `--fail-on CHECKS` for CI: exit with code 3 when one of the given checks (`missing`,
+  `duplicates`, `imbalance`, `anomalies`, or `all`) finds an issue. Errors still exit with
+  code 1, invalid arguments with code 2.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added
