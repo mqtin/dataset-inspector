@@ -25,7 +25,8 @@ gh pr create --base dev
 ```
 
 CI (`.github/workflows/ci.yml`) runs lint and type checks (ruff, mypy --strict), tests (Python 3.10 to 3.14, plus Windows) and a
-package build on every PR to `dev`/`main` and every push to `dev`. A macOS test job also runs, but it is
+package build on every PR to `dev` and every push to `dev`. A release PR (`dev` → `main`) does not
+rerun it: its head commit is the `dev` commit whose checks already passed. A macOS test job also runs, but it is
 informational only: it is not a required check and the release workflow skips it, because GitHub's
 macOS runners are sometimes unavailable for a long time.
 
