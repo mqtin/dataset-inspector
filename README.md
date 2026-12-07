@@ -13,10 +13,12 @@
 
 
 
-A lightweight CLI tool to quickly analyze CSV datasets and detect common issues before training ML models.
+A lightweight CLI tool to quickly analyze datasets (CSV, JSON, JSON Lines, Parquet) and detect
+common issues before training ML models.
 
 ## Features
 
+- **Input formats** – CSV, JSON, JSON Lines and Parquet, chosen from the file extension
 - **Basic statistics** – mean, std, min, max, median, quartiles for every numeric column
 - **Missing values** – per-column count and percentage
 - **Duplicate rows** – exact duplicate detection
@@ -31,6 +33,7 @@ A lightweight CLI tool to quickly analyze CSV datasets and detect common issues 
 
 ```bash
 pip install dataset-inspector
+pip install 'dataset-inspector[parquet]'  # to read Parquet files (installs pyarrow)
 ```
 
 ## Quick start
@@ -48,6 +51,11 @@ python -m dataset_inspector --input data.csv --anomaly-method zscore --json repo
 # Read a ';'-separated or latin-1 file (default: ',' and utf-8)
 python -m dataset_inspector --input data.csv --sep ';' --encoding latin-1
 python -m dataset_inspector --input data.tsv --sep '\t'
+
+# JSON, JSON Lines and Parquet files (format chosen from the extension)
+python -m dataset_inspector --input data.jsonl.gz
+python -m dataset_inspector --input data.parquet
+python -m dataset_inspector --input export.txt --format jsonl  # when the extension does not tell
 
 # Exclude columns from the checks (identifier columns are excluded automatically)
 python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
@@ -67,6 +75,26 @@ python -m dataset_inspector --input data.csv -v
 If the file comes out as a single column whose header contains `;`, a tab or `|`, a warning
 on stderr suggests the right `--sep`. The report is coloured on a terminal only, never when
 the [`NO_COLOR`](https://no-color.org) environment variable is set.
+
+## Input formats
+
+The format comes from the file extension; `--format` (or `format=` in Python) sets it when the
+extension does not tell.
+
+| Format | Extensions | Notes |
+|---|---|---|
+| `csv` | any other extension | `--sep` and `--encoding` apply; `.gz`, `.bz2`, `.zip`, `.xz`, `.zst` are decompressed |
+| `json` | `.json` | An array of objects, one per row: `[{"age": 25, "label": "a"}, ...]` |
+| `jsonl` | `.jsonl`, `.ndjson` | One object per line; blank lines are skipped |
+| `parquet` | `.parquet`, `.pq` | Needs pyarrow: `pip install 'dataset-inspector[parquet]'`. Column types are kept |
+
+JSON and JSON Lines files can be compressed (`data.jsonl.gz`, `.bz2`, `.xz`) and read with
+`--encoding`. A key missing from an object is a missing value. Text is kept as text, as in a CSV
+file: dates are not parsed.
+
+Nested values (lists and objects in JSON, list and struct columns in Parquet) are compared by
+content to find duplicate rows, and their columns are left out of the class-imbalance check:
+they cannot be `--target`.
 
 ## Use in CI
 
@@ -130,11 +158,12 @@ result.failed_checks(max_missing=5, max_duplicates=0.1)  # same as --max-missing
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
 `ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
-`z_threshold`, plus `sep` and `encoding` to read a file (ignored for a DataFrame). A file that
-looks read with the wrong separator emits a `UserWarning`.
+`z_threshold`, plus `format`, `sep` and `encoding` to read a file (ignored for a DataFrame).
+A CSV file that looks read with the wrong separator emits a `UserWarning`.
 
 Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
-row `0` is the first line after the header (line 2 of a CSV file).
+row `0` is the first line after the header (line 2 of a CSV file), the first element of a JSON
+array, the first non-blank line of a JSON Lines file, the first row of a Parquet file.
 
 ## JSON report
 

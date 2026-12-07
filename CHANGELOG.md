@@ -7,6 +7,13 @@ uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- JSON, JSON Lines and Parquet input, chosen from the file extension (`.json`, `.jsonl`,
+  `.ndjson`, `.parquet`, `.pq`, optionally followed by `.gz`, `.bz2` or `.xz` for JSON).
+  Any other extension is still read as CSV.
+- `--format` (and `format=` in `inspect()`) to set the input format when the extension does not
+  tell: `csv`, `json`, `jsonl` or `parquet`.
+- `parquet` extra: `pip install 'dataset-inspector[parquet]'` installs pyarrow. Reading a
+  Parquet file without it is an error (exit code 1) that says what to install.
 - `--max-missing PCT` and `--max-duplicates PCT` set how many issues `--fail-on` tolerates:
   `missing` fails only when a column has more than PCT % missing values, `duplicates` only when
   more than PCT % of the rows are duplicates (`--max-missing 5%`, `--max-duplicates 0.1%`).
@@ -21,13 +28,16 @@ uses [Semantic Versioning](https://semver.org/).
   becomes `basic_stats[].column`, and `schema_version` is now `2`.
   Migration: `stats.name` → `stats.column`, `report["basic_stats"][i]["name"]` →
   `report["basic_stats"][i]["column"]`.
-
 - JSON Schema: `anomalies[].method` and the `ignored_columns` values accept any text instead
   of a closed list (`iqr`/`zscore`, `user`/`id-like`), so that a value added in a minor release
   does not fail the validation of a report against an older copy of the schema. The README
   says which values can be added, and that `--fail-on all` includes checks added later.
 
 ### Fixed
+- A dataset with nested values (lists, dicts, arrays: JSON objects and arrays, Parquet list and
+  struct columns) crashed the analysis with `TypeError: unhashable type`, including through
+  `inspect(df)`. Nested values are now compared by content to find duplicate rows, and their
+  columns are left out of the class-imbalance check; such a column cannot be the target.
 - `inspect(df)` with column names that are not text (`pd.DataFrame(array)` has columns `0`,
   `1`, …) put them unchanged in `ColumnStats.name`, `MissingInfo.column`,
   `AnomalyInfo.column`, `ImbalanceInfo.column` and the `ignored_columns` keys, and the JSON

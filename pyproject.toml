@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dataset-inspector"
 dynamic = ["version"]
-description = "Lightweight CLI tool to analyze CSV datasets and detect common ML data issues."
+description = "Lightweight CLI tool to analyze CSV, JSON and Parquet datasets and detect common ML data issues."
 readme = "README.md"
 requires-python = ">=3.10"
 # Lower bounds are tested in CI (job "test (lowest deps, 3.10)"): raise them there first.
@@ -16,7 +16,7 @@ dependencies = [
 authors = [
   { name = "Quentin" }
 ]
-keywords = ["machine-learning", "data-quality", "csv", "cli", "data-validation"]
+keywords = ["machine-learning", "data-quality", "csv", "json", "parquet", "cli", "data-validation"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -50,7 +50,10 @@ include = ["dataset_inspector*"]
 dataset_inspector = ["py.typed", "report.schema.json"]
 
 [project.optional-dependencies]
+# Lower bound tested in CI with the lowest pandas and numpy (job "test (lowest deps, 3.10)").
+parquet = ["pyarrow>=10"]
 dev = [
+  "pyarrow>=10",
   "pytest>=7",
   "ruff>=0.6",
   "mypy>=1.10",

@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import bz2
+import gzip
+import json
 import logging
+import lzma
 import os
 import re
 import warnings
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, TextIO
+from pathlib import Path
+from typing import IO, Any, TextIO
 
 import numpy as np
 import pandas as pd
@@ -205,19 +210,146 @@ def separator_hint(df: pd.DataFrame, sep: str) -> str | None:
     return None
 
 
-def load_csv(
+# Input formats accepted by load_dataset() / --format, with their display names.
+FORMATS = ("csv", "json", "jsonl", "parquet")
+FORMAT_NAMES = {"csv": "CSV", "json": "JSON", "jsonl": "JSON Lines", "parquet": "Parquet"}
+_EXTENSION_FORMATS = {
+    ".json": "json",
+    ".jsonl": "jsonl",
+    ".ndjson": "jsonl",
+    ".parquet": "parquet",
+    ".pq": "parquet",
+}
+# Compressed text files, recognised by their last suffix (data.jsonl.gz).
+_COMPRESSED_OPENERS: dict[str, Callable[..., IO[str]]] = {
+    ".gz": gzip.open,
+    ".bz2": bz2.open,
+    ".xz": lzma.open,
+}
+_COMPRESSION_SUFFIXES = (*_COMPRESSED_OPENERS, ".zip", ".zst")
+
+
+def detect_format(path: str | os.PathLike[str]) -> str:
+    """Return the format of *path* from its extension, ``"csv"`` when unknown.
+
+    A compression suffix is skipped: ``data.jsonl.gz`` is JSON Lines.
+    """
+    suffixes = [s.lower() for s in Path(path).suffixes]
+    if suffixes and suffixes[-1] in _COMPRESSION_SUFFIXES:
+        suffixes.pop()
+    return _EXTENSION_FORMATS.get(suffixes[-1], "csv") if suffixes else "csv"
+
+
+def _open_text(path: str | os.PathLike[str], encoding: str) -> IO[str]:
+    suffix = Path(path).suffix.lower()
+    if suffix in _COMPRESSION_SUFFIXES and suffix not in _COMPRESSED_OPENERS:
+        supported = ", ".join(_COMPRESSED_OPENERS)
+        raise ValueError(f"{suffix} compression is not supported for JSON (use {supported})")
+    opener = _COMPRESSED_OPENERS.get(suffix)
+    if opener is not None:
+        return opener(path, "rt", encoding=encoding)
+    return open(path, encoding=encoding)
+
+
+def _json_type(value: Any) -> str:
+    """Name of the JSON type of a value decoded by json.load()."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    return "string"
+
+
+def _records_to_frame(records: list[Any], where: Callable[[int], str]) -> pd.DataFrame:
+    for i, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise ValueError(
+                f"{where(i)} is a JSON {_json_type(record)}, expected an object "
+                "(one object per row, keys are the columns)"
+            )
+    frame: pd.DataFrame = pd.DataFrame(records)  # typed as Any by pandas-stubs
+    return frame
+
+
+def _read_json(path: str | os.PathLike[str], encoding: str) -> pd.DataFrame:
+    """Read a JSON array of objects, one object per row."""
+    with _open_text(path, encoding) as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"invalid JSON: {exc}") from None
+    if not isinstance(data, list):
+        hint = " (for one object per line, use a .jsonl file or --format jsonl)"
+        raise ValueError(
+            f"expected a JSON array of objects, one per row, got a JSON "
+            f"{_json_type(data)}{hint if isinstance(data, dict) else ''}"
+        )
+    return _records_to_frame(data, lambda i: f"array element {i}")
+
+
+def _read_jsonl(path: str | os.PathLike[str], encoding: str) -> pd.DataFrame:
+    """Read JSON Lines: one object per line, blank lines skipped."""
+    records: list[Any] = []
+    line_numbers: list[int] = []
+    with _open_text(path, encoding) as f:
+        for number, line in enumerate(f, start=1):
+            if not line.strip():
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"line {number} is not valid JSON: {exc}") from None
+            line_numbers.append(number)
+    return _records_to_frame(records, lambda i: f"line {line_numbers[i]}")
+
+
+def _read_parquet(path: str | os.PathLike[str]) -> pd.DataFrame:
+    try:
+        return pd.read_parquet(path)
+    except ImportError as exc:
+        raise ImportError(
+            "reading Parquet files needs pyarrow: pip install 'dataset-inspector[parquet]'"
+        ) from exc
+
+
+def load_dataset(
     path: str | os.PathLike[str],
+    format: str | None = None,
     sep: str = DEFAULT_SEP,
     encoding: str = DEFAULT_ENCODING,
 ) -> pd.DataFrame:
-    """Read a CSV file into a DataFrame.
+    """Read a dataset file into a DataFrame.
 
-    Warns (``UserWarning``) when the file looks read with the wrong separator.
+    *format* is one of :data:`FORMATS`; ``None`` detects it from the extension
+    (see :func:`detect_format`).  *sep* is used for CSV only, *encoding* for the
+    text formats (CSV, JSON, JSON Lines).  Warns (``UserWarning``) when a CSV
+    file looks read with the wrong separator.
+
+    Raises:
+        ValueError: unknown *format*, or a JSON file that is not an array of
+            objects / a JSON Lines file with a line that is not an object.
+        ImportError: Parquet file without pyarrow installed.
     """
-    logger.info("Loading CSV from %s", path)
-    df = pd.read_csv(path, sep=sep, encoding=encoding)
+    fmt = detect_format(path) if format is None else format
+    if fmt not in FORMATS:
+        raise ValueError(f"Unknown format: {fmt!r} (choose from {', '.join(FORMATS)})")
+    logger.info("Loading %s from %s", FORMAT_NAMES[fmt], path)
+    if fmt == "csv":
+        df = pd.read_csv(path, sep=sep, encoding=encoding)
+    elif fmt == "json":
+        df = _read_json(path, encoding)
+    elif fmt == "jsonl":
+        df = _read_jsonl(path, encoding)
+    else:
+        df = _read_parquet(path)
     logger.info("Loaded %d rows x %d columns", *df.shape)
-    hint = separator_hint(df, sep)
+    hint = separator_hint(df, sep) if fmt == "csv" else None
     if hint:
         warnings.warn(hint, UserWarning, stacklevel=3)  # caller of inspect()
     return df
@@ -262,9 +394,52 @@ def detect_id_columns(df: pd.DataFrame) -> list[str]:
             or pd.api.types.is_string_dtype(s)
         ):
             continue
+        if pd.api.types.is_object_dtype(s) and not all(_is_hashable(v) for v in s):
+            continue  # nested values (lists, objects) are not identifiers
         if len(s) and s.notna().all() and s.is_unique:
             ids.append(col)
     return ids
+
+
+def detect_nested_columns(df: pd.DataFrame) -> list[str]:
+    """Return columns holding unhashable values: lists, objects (dicts), arrays.
+
+    They come from JSON files (nested objects, arrays) and Parquet list/struct
+    columns.
+    """
+    nested: list[str] = []
+    for col in df.columns:
+        s = df[col]
+        # pandas' own hashing (duplicated(), is_unique) does not reliably raise on
+        # unhashable values: it can silently report equal arrays as distinct.
+        if pd.api.types.is_object_dtype(s) and not all(_is_hashable(v) for v in s):
+            nested.append(col)
+    return nested
+
+
+def _is_hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _json_default(value: Any) -> Any:
+    return value.tolist() if hasattr(value, "tolist") else repr(value)  # numpy arrays, scalars
+
+
+def _hashable(value: Any) -> Any:
+    """Return *value*, or a string standing for its content when it is unhashable."""
+    if _is_hashable(value):
+        return value
+    try:
+        text = json.dumps(value, sort_keys=True, default=_json_default)
+    except (TypeError, ValueError):  # keys of mixed types, circular reference…
+        text = repr(value)
+    # U+FFFE is a Unicode noncharacter: no real text value starts with it. (Not NUL:
+    # pandas 1.5 groupby takes strings that start with NUL to be equal.)
+    return f"\ufffenested:{text}"
 
 
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
@@ -457,6 +632,10 @@ def analyze(
     statistics, anomaly detection and automatic class-imbalance detection.
     They are still listed in dtypes and checked for missing values.
 
+    Columns holding nested values (lists, objects, as read from JSON or Parquet)
+    are compared by content for duplicate detection and left out of class
+    imbalance; *target* cannot be one of them.
+
     Thresholds: a class is imbalanced when minority/majority count ratio is
     below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
     considers text/categorical columns with at most *max_categories* distinct
@@ -490,7 +669,17 @@ def analyze(
         logger.info("Ignoring columns: %s", ignored)
 
     work = df.drop(columns=list(ignored))
-    dup_count, dup_pairs = detect_duplicates(work)
+    # Nested values (lists, objects) are compared by content for duplicates, and
+    # are never classes: their columns are left out of class imbalance.
+    nested = detect_nested_columns(work)
+    if target in nested:
+        raise ValueError(f"Target column contains nested values (lists or objects): {target}")
+    if nested:
+        logger.info("Columns with nested values: %s", nested)
+    hashable = work.copy() if nested else work
+    for col in nested:
+        hashable[col] = work[col].map(_hashable)
+    dup_count, dup_pairs = detect_duplicates(hashable)
     # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
     with np.errstate(invalid="ignore", divide="ignore"):
         basic_stats = compute_basic_stats(work)
@@ -505,7 +694,10 @@ def analyze(
         duplicate_row_count=dup_count,
         duplicate_pairs=dup_pairs,
         class_imbalance=detect_class_imbalance(
-            work, target=target, threshold=imbalance_threshold, max_categories=max_categories
+            work.drop(columns=nested),
+            target=target,
+            threshold=imbalance_threshold,
+            max_categories=max_categories,
         ),
         anomalies=anomalies,
         ignored_columns={str(c): reason for c, reason in ignored.items()},

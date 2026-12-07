@@ -71,6 +71,7 @@ def test_inspect_signature():
         ("z_threshold", kw, 3.0),
         ("sep", kw, ","),
         ("encoding", kw, "utf-8"),
+        ("format", kw, None),
     ]
 
 
@@ -129,6 +130,7 @@ def test_cli_options():
         "--help",
         "-i",
         "--input",
+        "--format",
         "--sep",
         "--encoding",
         "-t",
@@ -152,6 +154,12 @@ def test_cli_options():
 
 def test_cli_exit_codes():
     assert (EXIT_OK, EXIT_ERROR, EXIT_ISSUES) == (0, 1, 3)  # 2 is argparse's usage error
+
+
+def test_cli_format_values():
+    parser = build_parser()
+    for value in ("csv", "json", "jsonl", "parquet"):
+        parser.parse_args(["-i", "x", "--format", value])
 
 
 def test_cli_fail_on_values():
@@ -186,6 +194,10 @@ def test_schema_is_shipped_and_valid():
         pytest.param(
             lambda _: inspect(pd.DataFrame({"x": [None, None], "y": ["a", "a"]})),
             id="nan-stats-and-duplicates",
+        ),
+        pytest.param(
+            lambda _: inspect(pd.DataFrame({"v": [{"a": 1}, {"a": 1}], "t": [[1], [2]]})),
+            id="nested-values",
         ),
     ],
 )
