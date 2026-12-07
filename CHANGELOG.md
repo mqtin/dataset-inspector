@@ -6,6 +6,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+The public API and the JSON report are now in the form planned for 1.0. This release has
+breaking changes for Python users and JSON consumers: see **Changed** and **Removed**.
+
 ### Added
 - `--fail-on CHECKS` for CI: exit with code 3 when one of the given checks (`missing`,
   `duplicates`, `imbalance`, `anomalies`, or `all`) finds an issue. Errors still exit with
@@ -95,7 +100,8 @@ uses [Semantic Versioning](https://semver.org/).
   (first occurrence, duplicate) pairs, class imbalance, IQR / z-score anomaly detection,
   terminal report and JSON export.
 
-[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.1.0...dev
+[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.2.0...dev
+[0.2.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.1.0
 [0.0.2]: https://pypi.org/project/dataset-inspector/0.0.2/
 [0.0.1]: https://pypi.org/project/dataset-inspector/0.0.1/
