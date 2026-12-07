@@ -7,6 +7,7 @@ import io
 import sys
 
 from dataset_inspector.analyzer import (
+    CHECKS,
     DEFAULT_IMBALANCE_THRESHOLD,
     DEFAULT_IQR_FACTOR,
     DEFAULT_MAX_CATEGORIES,
@@ -23,37 +24,34 @@ EXIT_OK = 0
 EXIT_ERROR = 1  # the input could not be read or an option value is invalid
 EXIT_ISSUES = 3  # the analysis found issues selected with --fail-on
 
-FAIL_ON_CHECKS = ("missing", "duplicates", "imbalance", "anomalies")
-
 
 def _parse_fail_on(value: str) -> list[str]:
     """Parse the --fail-on value: comma-separated check names, or ``all``."""
     names = [n.strip().lower() for n in value.split(",") if n.strip()]
     if not names:
         raise argparse.ArgumentTypeError("expected at least one check")
-    unknown = [n for n in names if n != "all" and n not in FAIL_ON_CHECKS]
+    unknown = [n for n in names if n != "all" and n not in CHECKS]
     if unknown:
         raise argparse.ArgumentTypeError(
-            f"unknown check(s): {', '.join(unknown)} (choose from {', '.join(FAIL_ON_CHECKS)}, all)"
+            f"unknown check(s): {', '.join(unknown)} (choose from {', '.join(CHECKS)}, all)"
         )
     if "all" in names:
-        return list(FAIL_ON_CHECKS)
-    return [c for c in FAIL_ON_CHECKS if c in names]  # canonical order, no repeats
+        return list(CHECKS)
+    return [c for c in CHECKS if c in names]  # canonical order, no repeats
 
 
-def failed_checks(result: AnalysisResult, checks: list[str]) -> list[str]:
+def describe_failures(result: AnalysisResult, checks: list[str]) -> list[str]:
     """Describe each check of *checks* that found an issue in *result*."""
-    failures: list[str] = []
-    if "missing" in checks and result.missing:
-        failures.append(f"missing ({len(result.missing)} column(s) with missing values)")
-    if "duplicates" in checks and result.duplicate_row_count:
-        failures.append(f"duplicates ({result.duplicate_row_count} duplicate row(s))")
-    if "imbalance" in checks and result.class_imbalance:
-        failures.append(f"imbalance ({len(result.class_imbalance)} imbalanced column(s))")
-    if "anomalies" in checks and result.anomalies:
-        n_rows = len({i for a in result.anomalies for i in a.row_indices})
-        failures.append(f"anomalies ({n_rows} row(s) flagged in {len(result.anomalies)} column(s))")
-    return failures
+    details = {
+        "missing": f"{len(result.missing)} column(s) with missing values",
+        "duplicates": f"{result.duplicate_row_count} duplicate row(s)",
+        "imbalance": f"{len(result.class_imbalance)} imbalanced column(s)",
+        "anomalies": (
+            f"{len({i for a in result.anomalies for i in a.row_indices})} row(s) flagged "
+            f"in {len(result.anomalies)} column(s)"
+        ),
+    }
+    return [f"{c} ({details[c]})" for c in result.failed_checks(checks)]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -135,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="CHECKS",
         help=f"Exit with code {EXIT_ISSUES} when one of these checks finds an issue: "
-        f"comma-separated list of {', '.join(FAIL_ON_CHECKS)}, or 'all'. Without this "
+        f"comma-separated list of {', '.join(CHECKS)}, or 'all'. Without this "
         "option the exit code does not depend on the report. Errors exit with code "
         f"{EXIT_ERROR} (unreadable file, invalid value) or 2 (invalid arguments).",
     )
@@ -191,7 +189,7 @@ def main(argv: list[str] | None = None) -> None:
         export_json(result, args.json)
         print(f"JSON report saved to {args.json}")
 
-    failures = failed_checks(result, args.fail_on)
+    failures = describe_failures(result, args.fail_on)
     if failures:
         print(f"Failed checks (--fail-on): {'; '.join(failures)}", file=sys.stderr)
         sys.exit(EXIT_ISSUES)

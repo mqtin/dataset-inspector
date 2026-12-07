@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "shape": [
+    20,
+    6
+  ],
+  "dtypes": {
+    "id": "int64",
+    "age": "float64",
+    "income": "float64",
+    "score": "float64",
+    "city": "str",
+    "label": "str"
+  },
+  "basic_stats": [
+    {
+      "name": "age",
+      "mean": 36.68421052631579,
+      "std": 10.79121366657434,
+      "min": 22.0,
+      "max": 60.0,
+      "median": 33.0,
+      "q25": 28.5,
+      "q75": 43.5
+    },
+    {
+      "name": "income",
+      "mean": 78894.73684210527,
+      "std": 56847.64701164186,
+      "min": 42000.0,
+      "max": 300000.0,
+      "median": 61000.0,
+      "q25": 54000.0,
+      "q75": 79000.0
+    },
+    {
+      "name": "score",
+      "mean": 70.36315789473684,
+      "std": 18.196984198435977,
+      "min": 20.0,
+      "max": 95.5,
+      "median": 74.8,
+      "q25": 62.7,
+      "q75": 81.25
+    }
+  ],
+  "missing": [
+    {
+      "column": "age",
+      "count": 1,
+      "percentage": 5.0
+    },
+    {
+      "column": "income",
+      "count": 1,
+      "percentage": 5.0
+    },
+    {
+      "column": "score",
+      "count": 1,
+      "percentage": 5.0
+    }
+  ],
+  "duplicate_row_count": 1,
+  "ignored_columns": {
+    "id": "id-like"
+  },
+  "duplicate_pairs": [
+    [
+      11,
+      12
+    ]
+  ],
+  "class_imbalance": [],
+  "anomalies": [
+    {
+      "column": "income",
+      "row_indices": [
+        4,
+        9
+      ],
+      "method": "iqr",
+      "count": 2
+    },
+    {
+      "column": "score",
+      "row_indices": [
+        9
+      ],
+      "method": "iqr",
+      "count": 1
+    }
+  ]
+}

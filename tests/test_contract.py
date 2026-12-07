@@ -1,0 +1,205 @@
+"""The public contract covered by semantic versioning.
+
+These tests pin what users and scripts rely on: the exported Python API, the
+dataclass fields, the command-line options, the exit codes and the JSON report.
+A failure here means the change is visible to users: if it is intended, update the
+test, the CHANGELOG and, for a breaking change, the major version (or
+SCHEMA_VERSION for the JSON report).
+
+The terminal report and stderr messages are not part of the contract.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib.resources
+import inspect as pyinspect
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+import pandas as pd
+import pytest
+
+import dataset_inspector
+from dataset_inspector import (
+    AnalysisResult,
+    AnomalyInfo,
+    ColumnStats,
+    ImbalanceInfo,
+    MissingInfo,
+    inspect,
+)
+from dataset_inspector.analyzer import CHECKS, SCHEMA_VERSION
+from dataset_inspector.cli import EXIT_ERROR, EXIT_ISSUES, EXIT_OK, build_parser
+
+GOLDEN = Path(__file__).resolve().parent / "golden"
+
+# ---------------------------------------------------------------------------
+# Python API
+# ---------------------------------------------------------------------------
+
+
+def test_public_names():
+    assert set(dataset_inspector.__all__) == {
+        "AnalysisResult",
+        "AnomalyInfo",
+        "ColumnStats",
+        "ImbalanceInfo",
+        "MissingInfo",
+        "__version__",
+        "inspect",
+    }
+    for name in dataset_inspector.__all__:
+        assert hasattr(dataset_inspector, name), name
+
+
+def test_inspect_signature():
+    kw = pyinspect.Parameter.KEYWORD_ONLY
+    params = [(p.name, p.kind, p.default) for p in pyinspect.signature(inspect).parameters.values()]
+    assert params == [
+        ("data", pyinspect.Parameter.POSITIONAL_OR_KEYWORD, pyinspect.Parameter.empty),
+        ("target", kw, None),
+        ("anomaly_method", kw, "iqr"),
+        ("ignore_cols", kw, None),
+        ("auto_ignore_ids", kw, True),
+        ("imbalance_threshold", kw, 0.4),
+        ("max_categories", kw, 20),
+        ("iqr_factor", kw, 1.5),
+        ("z_threshold", kw, 3.0),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cls", "names"),
+    [
+        (
+            AnalysisResult,
+            [
+                "shape",
+                "dtypes",
+                "basic_stats",
+                "missing",
+                "duplicate_row_count",
+                "duplicate_pairs",
+                "class_imbalance",
+                "anomalies",
+                "ignored_columns",
+            ],
+        ),
+        (ColumnStats, ["name", "mean", "std", "min", "max", "median", "q25", "q75"]),
+        (MissingInfo, ["column", "count", "percentage"]),
+        (AnomalyInfo, ["column", "row_indices", "method"]),
+        (ImbalanceInfo, ["column", "value_counts", "minority_majority_ratio"]),
+    ],
+    ids=lambda v: v.__name__ if isinstance(v, type) else "",
+)
+def test_dataclass_fields(cls, names):
+    assert [f.name for f in dataclasses.fields(cls)] == names
+
+
+def test_analysis_result_methods():
+    for name in ("print_report", "to_json", "to_dict", "failed_checks"):
+        assert callable(getattr(AnalysisResult, name)), name
+    assert CHECKS == ("missing", "duplicates", "imbalance", "anomalies")
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+
+def test_cli_options():
+    options = {s for a in build_parser()._actions for s in a.option_strings}
+    assert options == {
+        "-h",
+        "--help",
+        "-i",
+        "--input",
+        "-t",
+        "--target",
+        "--anomaly-method",
+        "--imbalance-threshold",
+        "--max-categories",
+        "--iqr-factor",
+        "--z-threshold",
+        "--ignore-cols",
+        "--keep-id-cols",
+        "--json",
+        "--fail-on",
+        "-v",
+        "--verbose",
+    }
+
+
+def test_cli_exit_codes():
+    assert (EXIT_OK, EXIT_ERROR, EXIT_ISSUES) == (0, 1, 3)  # 2 is argparse's usage error
+
+
+def test_cli_fail_on_values():
+    parser = build_parser()
+    for value in (*CHECKS, "all"):
+        parser.parse_args(["-i", "x.csv", "--fail-on", value])
+
+
+# ---------------------------------------------------------------------------
+# JSON report
+# ---------------------------------------------------------------------------
+
+
+def _schema() -> dict[str, Any]:
+    text = importlib.resources.files("dataset_inspector").joinpath("report.schema.json")
+    return json.loads(text.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+
+
+def test_schema_is_shipped_and_valid():
+    schema = _schema()
+    jsonschema.Draft202012Validator.check_schema(schema)
+    assert schema["properties"]["schema_version"]["const"] == SCHEMA_VERSION
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param(lambda s: inspect(s), id="sample"),
+        pytest.param(lambda s: inspect(s, target="label", ignore_cols=["city"]), id="options"),
+        pytest.param(lambda s: inspect(s, anomaly_method="zscore", z_threshold=1.0), id="zscore"),
+        pytest.param(lambda _: inspect(pd.DataFrame({"y": [0] * 9 + [1]})), id="imbalance"),
+        pytest.param(
+            lambda _: inspect(pd.DataFrame({"x": [None, None], "y": ["a", "a"]})),
+            id="nan-stats-and-duplicates",
+        ),
+    ],
+)
+def test_json_report_matches_schema(sample_csv, result):
+    report = json.loads(result(sample_csv).to_json())
+    jsonschema.validate(report, _schema(), cls=jsonschema.Draft202012Validator)
+
+
+def _assert_same(actual: Any, expected: Any, path: str = "$") -> None:
+    """Compare JSON values exactly, floats up to rounding across platforms."""
+    if isinstance(expected, float) and isinstance(actual, float):
+        assert math.isclose(actual, expected, rel_tol=1e-9), path
+    elif isinstance(expected, dict):
+        assert isinstance(actual, dict), path
+        assert list(actual) == list(expected), f"{path}: keys differ"
+        for k in expected:
+            _assert_same(actual[k], expected[k], f"{path}.{k}")
+    elif isinstance(expected, list):
+        assert isinstance(actual, list) and len(actual) == len(expected), path
+        for i, (a, e) in enumerate(zip(actual, expected, strict=True)):
+            _assert_same(a, e, f"{path}[{i}]")
+    else:
+        assert actual == expected, path
+        assert type(actual) is type(expected), f"{path}: type differs"
+
+
+def test_json_report_golden(sample_csv):
+    """The JSON report of examples/sample.csv, key order included."""
+    actual = json.loads(inspect(sample_csv).to_json())
+    expected = json.loads((GOLDEN / "sample.json").read_text(encoding="utf-8"))
+    # dtype names depend on the pandas version ('object' before pandas 3, 'str' since)
+    assert list(actual.pop("dtypes")) == list(expected.pop("dtypes"))
+    _assert_same(actual, expected)

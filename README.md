@@ -97,9 +97,14 @@ result.print_report()  # same report as the CLI
 result.missing  # [MissingInfo(column='age', count=1, percentage=5.0), ...]
 result.duplicate_pairs  # [(first_row, duplicate_row), ...]
 result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
+result.class_imbalance  # [ImbalanceInfo(column='label', value_counts={'a': 9, 'b': 1}, ...)]
 result.ignored_columns  # {'id': 'id-like'}
 result.to_dict()  # plain dict
 result.to_json("report.json")  # strict JSON, also returned as a string
+
+# Same checks as --fail-on: which of them found an issue ([] means clean)
+result.failed_checks()  # ['missing', 'duplicates']
+result.failed_checks(["imbalance", "anomalies"])  # ['anomalies']
 ```
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
@@ -108,6 +113,41 @@ result.to_json("report.json")  # strict JSON, also returned as a string
 
 Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
 row `0` is the first line after the header (line 2 of a CSV file).
+
+## JSON report
+
+The `--json` file (and `result.to_json()`) is described by a JSON Schema shipped with the
+package, [`dataset_inspector/report.schema.json`](dataset_inspector/report.schema.json):
+
+```python
+import importlib.resources
+import json
+
+schema = json.loads(
+    importlib.resources.files("dataset_inspector").joinpath("report.schema.json").read_text()
+)
+```
+
+Its first key, `schema_version` (currently `1`), changes only when an existing key is changed
+or removed. New keys can appear in a minor release, so ignore the keys you don't know.
+`NaN` and infinite values are written as `null`. `dtypes` values are pandas dtype names, which
+depend on the installed pandas version.
+
+## Stability
+
+From 1.0, the project follows [Semantic Versioning](https://semver.org/). A breaking change
+to any of the following requires a new major version:
+
+- the command-line options, the `--fail-on` check names and the exit codes;
+- the JSON report keys and their types (see above);
+- the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
+  `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `__version__`): their
+  parameters, fields and methods;
+- the row-numbering convention (0-based, header excluded).
+
+Not covered, and free to change in any release: the terminal report layout and wording,
+messages on stderr, the default thresholds (changes are listed in the CHANGELOG), and the
+submodules (`dataset_inspector.analyzer`, `.report`, `.cli`…).
 
 ## Project structure
 
@@ -119,6 +159,7 @@ dataset_inspector/
 ├── cli.py           # argument parsing (argparse)
 ├── analyzer.py      # core analysis logic
 ├── report.py        # terminal + JSON report formatting
+├── report.schema.json  # JSON Schema of the --json report
 └── utils.py         # logging helpers
 examples/
 └── sample.csv       # small demo dataset
