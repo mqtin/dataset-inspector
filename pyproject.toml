@@ -8,6 +8,7 @@ dynamic = ["version"]
 description = "Lightweight CLI tool to analyze CSV datasets and detect common ML data issues."
 readme = "README.md"
 requires-python = ">=3.10"
+# Lower bounds are tested in CI (job "test (lowest deps, 3.10)"): raise them there first.
 dependencies = [
   "pandas>=1.5",
   "numpy>=1.23",
