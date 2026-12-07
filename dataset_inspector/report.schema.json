@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mqtin/dataset-inspector/blob/main/dataset_inspector/report.schema.json",
+  "title": "dataset-inspector JSON report",
+  "description": "Report written by `dataset-inspector --json` and `AnalysisResult.to_json()`. Row numbers are 0-based data rows, header excluded. Non-finite numbers (NaN, inf) are written as null. A new key may be added in a minor release without changing schema_version; changing or removing an existing key bumps it.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "shape",
+    "dtypes",
+    "basic_stats",
+    "missing",
+    "duplicate_row_count",
+    "ignored_columns",
+    "duplicate_pairs",
+    "class_imbalance",
+    "anomalies"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "shape": {
+      "description": "[rows, columns] of the input, ignored columns included.",
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "integer", "minimum": 0 }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "dtypes": {
+      "description": "Column name -> pandas dtype name. The dtype names depend on the pandas version (e.g. text columns are 'object' before pandas 3 and 'str' since).",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "basic_stats": {
+      "description": "One entry per numeric column that is not ignored.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "mean", "std", "min", "max", "median", "q25", "q75"],
+        "properties": {
+          "name": { "type": "string" },
+          "mean": { "$ref": "#/$defs/number_or_null" },
+          "std": { "$ref": "#/$defs/number_or_null" },
+          "min": { "$ref": "#/$defs/number_or_null" },
+          "max": { "$ref": "#/$defs/number_or_null" },
+          "median": { "$ref": "#/$defs/number_or_null" },
+          "q25": { "$ref": "#/$defs/number_or_null" },
+          "q75": { "$ref": "#/$defs/number_or_null" }
+        }
+      }
+    },
+    "missing": {
+      "description": "Columns with at least one missing value, ignored columns included.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "count", "percentage"],
+        "properties": {
+          "column": { "type": "string" },
+          "count": { "type": "integer", "minimum": 1 },
+          "percentage": { "type": "number", "minimum": 0, "maximum": 100 }
+        }
+      }
+    },
+    "duplicate_row_count": { "type": "integer", "minimum": 0 },
+    "ignored_columns": {
+      "description": "Column -> reason it was excluded from duplicates, statistics, anomalies and class imbalance: 'user' (--ignore-cols) or 'id-like' (detected identifier).",
+      "type": "object",
+      "additionalProperties": { "enum": ["user", "id-like"] }
+    },
+    "duplicate_pairs": {
+      "description": "[first occurrence, duplicate] row pairs, one per duplicate row.",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          { "type": "integer", "minimum": 0 },
+          { "type": "integer", "minimum": 0 }
+        ],
+        "items": false,
+        "minItems": 2
+      }
+    },
+    "class_imbalance": {
+      "description": "Imbalanced columns; empty when none is.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "value_counts", "minority_majority_ratio"],
+        "properties": {
+          "column": { "type": "string" },
+          "value_counts": {
+            "description": "Class (as a string) -> count, most frequent first.",
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 1 }
+          },
+          "minority_majority_ratio": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "anomalies": {
+      "description": "Numeric columns with at least one outlier.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "row_indices", "method", "count"],
+        "properties": {
+          "column": { "type": "string" },
+          "row_indices": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 0 },
+            "minItems": 1
+          },
+          "method": { "enum": ["iqr", "zscore"] },
+          "count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "number_or_null": { "type": ["number", "null"] }
+  }
+}

@@ -1,8 +1,11 @@
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
-from dataset_inspector.cli import main
+from dataset_inspector.cli import EXIT_ERROR, EXIT_ISSUES, main
 
 
 def test_cli_prints_report(sample_csv, capsys):
@@ -62,3 +65,179 @@ def test_cli_invalid_threshold_exits_with_error(sample_csv, capsys):
         main(["--input", str(sample_csv), "--iqr-factor", "0"])
     assert exc.value.code == 1
     assert "iqr_factor" in capsys.readouterr().err
+
+
+# --- --fail-on and exit codes ---------------------------------------------
+
+
+@pytest.fixture
+def clean_csv(tmp_path):
+    csv = tmp_path / "clean.csv"
+    csv.write_text("x,y\n1,a\n2,b\n3,a\n4,b\n")
+    return csv
+
+
+def test_cli_without_fail_on_returns_normally_despite_issues(sample_csv, capsys):
+    # sample.csv has missing values, a duplicate row and anomalies.
+    main(["--input", str(sample_csv)])
+    assert "Failed checks" not in capsys.readouterr().err
+
+
+def test_cli_fail_on_clean_dataset_returns_normally(clean_csv, capsys):
+    main(["--input", str(clean_csv), "--fail-on", "all"])
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("content", "check"),
+    [
+        ("x,y\n1,a\n,b\n3,c\n", "missing"),
+        ("x\n1\n1\n2\n", "duplicates"),
+        ("y\n" + "a\n" * 9 + "b\n", "imbalance"),
+        ("x\n" + "".join(f"{i}\n" for i in range(1, 10)) + "1000\n", "anomalies"),
+    ],
+)
+def test_cli_fail_on_each_check(tmp_path, capsys, content, check):
+    csv = tmp_path / "d.csv"
+    csv.write_text(content)
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(csv), "--fail-on", check])
+    assert exc.value.code == EXIT_ISSUES
+    assert f"Failed checks (--fail-on): {check} (" in capsys.readouterr().err
+
+
+def test_cli_fail_on_ignores_unselected_checks(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("x\n1\n1\n2\n")  # duplicates only
+    main(["--input", str(csv), "--fail-on", "missing,anomalies,imbalance"])
+    assert capsys.readouterr().err == ""
+
+
+def test_cli_fail_on_lists_every_failed_check(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--fail-on", "duplicates, MISSING,duplicates"])
+    assert exc.value.code == EXIT_ISSUES
+    err = capsys.readouterr().err
+    assert "missing (" in err
+    assert "duplicates (1 duplicate row(s))" in err
+
+
+def test_cli_fail_on_still_prints_report_and_writes_json(sample_csv, tmp_path, capsys):
+    out_path = tmp_path / "report.json"
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--fail-on", "all", "--json", str(out_path)])
+    assert exc.value.code == EXIT_ISSUES
+    assert "Dataset Inspector" in capsys.readouterr().out
+    assert json.loads(out_path.read_text())["duplicate_row_count"] == 1
+
+
+@pytest.mark.parametrize("value", ["nope", "missing,nope", "", " , "])
+def test_cli_fail_on_invalid_value_is_a_usage_error(sample_csv, capsys, value):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--fail-on", value])
+    assert exc.value.code == 2
+    assert "--fail-on" in capsys.readouterr().err
+
+
+def test_cli_errors_keep_exit_code_1_with_fail_on(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(tmp_path / "missing.csv"), "--fail-on", "all"])
+    assert exc.value.code == EXIT_ERROR
+
+
+def test_module_entry_point_exit_codes(tmp_path, clean_csv):
+    dup = tmp_path / "dup.csv"
+    dup.write_text("x\n1\n1\n2\n")
+
+    def run(*args):
+        cmd = [sys.executable, "-m", "dataset_inspector", *args]
+        return subprocess.run(cmd, capture_output=True, text=True).returncode
+
+    assert run("--input", str(clean_csv), "--fail-on", "all") == 0
+    assert run("--input", str(dup)) == 0
+    assert run("--input", str(dup), "--fail-on", "duplicates") == EXIT_ISSUES
+    assert run("--input", str(tmp_path / "nope.csv")) == EXIT_ERROR
+    assert run("--input", str(dup), "--fail-on", "nope") == 2
+
+
+def test_report_does_not_crash_on_legacy_stdout_encoding(sample_csv):
+    # On Windows, a redirected stdout uses a legacy code page (cp1252…) that cannot
+    # encode the report's box-drawing characters.
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    cmd = [sys.executable, "-m", "dataset_inspector", "--input", str(sample_csv)]
+    proc = subprocess.run(cmd, capture_output=True, env=env)
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+    assert b"Dataset Inspector" in proc.stdout
+
+
+# --- reading options, version, JSON write errors -------------------------------
+
+
+@pytest.fixture
+def semicolon_csv(tmp_path):
+    csv = tmp_path / "semi.csv"
+    csv.write_text("a;b;label\n1;2;x\n3;4;y\n5;6;x\n")
+    return csv
+
+
+def test_cli_sep(semicolon_csv, capsys):
+    main(["--input", str(semicolon_csv), "--sep", ";"])
+    captured = capsys.readouterr()
+    assert "Columns: 3" in captured.out
+    assert "Warning" not in captured.err
+
+
+def test_cli_wrong_separator_warns(semicolon_csv, capsys):
+    main(["--input", str(semicolon_csv)])
+    captured = capsys.readouterr()
+    assert "Columns: 1" in captured.out
+    assert "Warning:" in captured.err
+    assert "';'" in captured.err and "--sep" in captured.err
+
+
+@pytest.mark.parametrize("value", ["\\t", "tab"])
+def test_cli_sep_tab(tmp_path, capsys, value):
+    csv = tmp_path / "d.tsv"
+    csv.write_text("a\tb\n1\t2\n3\t4\n")
+    main(["--input", str(csv), "--sep", value])
+    assert "Columns: 2" in capsys.readouterr().out
+
+
+def test_cli_sep_must_be_one_character(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--sep", ";;"])
+    assert exc.value.code == 2
+    assert "single character" in capsys.readouterr().err
+
+
+def test_cli_encoding(tmp_path, capsys):
+    csv = tmp_path / "latin1.csv"
+    csv.write_bytes("ville,prix\nOrléans,1\nCréteil,2\n".encode("latin-1"))
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(csv)])
+    assert exc.value.code == EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "not valid utf-8" in err and "--encoding" in err
+
+    main(["--input", str(csv), "--encoding", "latin-1"])
+    assert "Columns: 2" in capsys.readouterr().out
+
+
+def test_cli_version(capsys):
+    from dataset_inspector import __version__
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"dataset-inspector {__version__}"
+
+
+def test_cli_unwritable_json_exits_with_error(sample_csv, tmp_path, capsys):
+    out_path = tmp_path / "no-such-dir" / "report.json"
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--json", str(out_path), "--fail-on", "all"])
+    assert exc.value.code == EXIT_ERROR  # the error wins over --fail-on
+    captured = capsys.readouterr()
+    assert "could not write JSON report" in captured.err
+    assert "Traceback" not in captured.err
+    assert "Dataset Inspector" in captured.out  # the report was still printed

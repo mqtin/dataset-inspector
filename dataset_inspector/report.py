@@ -10,23 +10,28 @@ from typing import Any, TextIO
 
 from dataset_inspector.analyzer import AnalysisResult
 
-# ---------------------------------------------------------------------------
-# Terminal colours (disabled when stdout is not a TTY)
-# ---------------------------------------------------------------------------
-_USE_COLOR = hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
-
-BOLD = "\033[1m" if _USE_COLOR else ""
-GREEN = "\033[92m" if _USE_COLOR else ""
-YELLOW = "\033[93m" if _USE_COLOR else ""
-RED = "\033[91m" if _USE_COLOR else ""
-RESET = "\033[0m" if _USE_COLOR else ""
-
 SEPARATOR = "─" * 60
 MAX_LISTED = 10  # items listed per section in the terminal; JSON has them all
 
 
-def _header(title: str) -> str:
-    return f"\n{BOLD}{title}{RESET}\n{SEPARATOR}"
+# ---------------------------------------------------------------------------
+# Terminal colours
+# ---------------------------------------------------------------------------
+
+
+def use_color(out: TextIO) -> bool:
+    """Colour the report only on a terminal, and never when ``NO_COLOR`` is set.
+
+    Decided per output stream, so a report written to a file or a buffer has no
+    escape codes even when stdout is a terminal.  See https://no-color.org.
+    """
+    if os.environ.get("NO_COLOR"):
+        return False
+    isatty = getattr(out, "isatty", None)
+    try:
+        return bool(isatty and isatty())
+    except ValueError:  # closed stream
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -37,9 +42,17 @@ def _header(title: str) -> str:
 def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     """Print a formatted analysis report to *file* (default stdout)."""
     out = file or sys.stdout
+    color = use_color(out)
+    BOLD, GREEN, YELLOW, RED, RESET = (
+        (code if color else "")
+        for code in ("\033[1m", "\033[92m", "\033[93m", "\033[91m", "\033[0m")
+    )
 
     def p(*args: object) -> None:
         print(*args, file=out)
+
+    def _header(title: str) -> str:
+        return f"\n{BOLD}{title}{RESET}\n{SEPARATOR}"
 
     p(f"\n{BOLD}{'═' * 60}{RESET}")
     p(f"{BOLD}  Dataset Inspector – Analysis Report{RESET}")
@@ -90,12 +103,12 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     # --- Class imbalance ---
     p(_header("Class Imbalance"))
     if result.class_imbalance:
-        for col, info in result.class_imbalance.items():
+        for info in result.class_imbalance:
             p(
-                f"  {YELLOW}Column '{col}' is imbalanced "
-                f"(minority/majority ratio = {info['minority_majority_ratio']}):{RESET}"
+                f"  {YELLOW}Column '{info.column}' is imbalanced "
+                f"(minority/majority ratio = {info.minority_majority_ratio}):{RESET}"
             )
-            for val, cnt in info["value_counts"].items():
+            for val, cnt in info.value_counts.items():
                 p(f"    {val}: {cnt}")
     else:
         p(f"  {GREEN}No class imbalance detected.{RESET}")

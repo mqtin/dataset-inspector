@@ -25,6 +25,7 @@ A lightweight CLI tool to quickly analyze CSV datasets and detect common issues 
 - **Anomaly detection** – IQR or z-score based outlier flagging
 - **Terminal report** – clean, colour-coded output
 - **JSON export** – optional machine-readable report
+- **CI-friendly exit codes** – `--fail-on` makes the command fail when chosen checks find issues
 
 ## Installation
 
@@ -44,6 +45,10 @@ python -m dataset_inspector --input data.csv --target label
 # Use z-score anomaly detection and export JSON
 python -m dataset_inspector --input data.csv --anomaly-method zscore --json report.json
 
+# Read a ';'-separated or latin-1 file (default: ',' and utf-8)
+python -m dataset_inspector --input data.csv --sep ';' --encoding latin-1
+python -m dataset_inspector --input data.tsv --sep '\t'
+
 # Exclude columns from the checks (identifier columns are excluded automatically)
 python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
 python -m dataset_inspector --input data.csv --keep-id-cols  # disable the automatic exclusion
@@ -59,6 +64,34 @@ python -m dataset_inspector --input data.csv \
 python -m dataset_inspector --input data.csv -v
 ```
 
+If the file comes out as a single column whose header contains `;`, a tab or `|`, a warning
+on stderr suggests the right `--sep`. The report is coloured on a terminal only, never when
+the [`NO_COLOR`](https://no-color.org) environment variable is set.
+
+## Use in CI
+
+By default the exit code does not depend on what the report finds. Pass `--fail-on` to make the
+command fail when some checks find an issue, for example to block a pipeline on a bad dataset:
+
+```bash
+dataset-inspector --input data.csv --fail-on missing,duplicates
+dataset-inspector --input data.csv --target label --fail-on all --json report.json
+```
+
+`--fail-on` takes a comma-separated list of `missing`, `duplicates`, `imbalance`, `anomalies`,
+or `all`. The report is still printed and the JSON file still written; the failed checks are
+listed on stderr.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Success: no issue found by the checks given to `--fail-on` (or no `--fail-on`) |
+| `1` | Error: the file could not be read, an option value is invalid (unknown column, threshold out of range), or the `--json` file could not be written |
+| `2` | Invalid command-line arguments (including an unknown `--fail-on` check) |
+| `3` | At least one check given to `--fail-on` found an issue |
+
+`anomalies` flags statistical outliers, which most real datasets have: tune `--iqr-factor` or
+`--z-threshold`, or leave it out of `--fail-on`, if it fails too often.
+
 ## Python API
 
 Use it from a script or a notebook:
@@ -72,17 +105,58 @@ result.print_report()  # same report as the CLI
 result.missing  # [MissingInfo(column='age', count=1, percentage=5.0), ...]
 result.duplicate_pairs  # [(first_row, duplicate_row), ...]
 result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
+result.class_imbalance  # [ImbalanceInfo(column='label', value_counts={'a': 9, 'b': 1}, ...)]
 result.ignored_columns  # {'id': 'id-like'}
 result.to_dict()  # plain dict
 result.to_json("report.json")  # strict JSON, also returned as a string
+
+# Same checks as --fail-on: which of them found an issue ([] means clean)
+result.failed_checks()  # ['missing', 'duplicates']
+result.failed_checks(["imbalance", "anomalies"])  # ['anomalies']
 ```
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
 `ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
-`z_threshold`.
+`z_threshold`, plus `sep` and `encoding` to read a file (ignored for a DataFrame). A file that
+looks read with the wrong separator emits a `UserWarning`.
 
 Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
 row `0` is the first line after the header (line 2 of a CSV file).
+
+## JSON report
+
+The `--json` file (and `result.to_json()`) is described by a JSON Schema shipped with the
+package, [`dataset_inspector/report.schema.json`](dataset_inspector/report.schema.json):
+
+```python
+import importlib.resources
+import json
+
+schema = json.loads(
+    importlib.resources.files("dataset_inspector").joinpath("report.schema.json").read_text()
+)
+```
+
+Its first key, `schema_version` (currently `1`), changes only when an existing key is changed
+or removed. New keys can appear in a minor release, so ignore the keys you don't know.
+`NaN` and infinite values are written as `null`. `dtypes` values are pandas dtype names, which
+depend on the installed pandas version.
+
+## Stability
+
+From 1.0, the project follows [Semantic Versioning](https://semver.org/). A breaking change
+to any of the following requires a new major version:
+
+- the command-line options, the `--fail-on` check names and the exit codes;
+- the JSON report keys and their types (see above);
+- the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
+  `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `__version__`): their
+  parameters, fields and methods;
+- the row-numbering convention (0-based, header excluded).
+
+Not covered, and free to change in any release: the terminal report layout and wording,
+messages on stderr, the default thresholds (changes are listed in the CHANGELOG), and the
+submodules (`dataset_inspector.analyzer`, `.report`, `.cli`…).
 
 ## Project structure
 
@@ -94,6 +168,7 @@ dataset_inspector/
 ├── cli.py           # argument parsing (argparse)
 ├── analyzer.py      # core analysis logic
 ├── report.py        # terminal + JSON report formatting
+├── report.schema.json  # JSON Schema of the --json report
 └── utils.py         # logging helpers
 examples/
 └── sample.csv       # small demo dataset

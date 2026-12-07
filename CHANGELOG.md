@@ -6,6 +6,54 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+The public API and the JSON report are now in the form planned for 1.0. This release has
+breaking changes for Python users and JSON consumers: see **Changed** and **Removed**.
+
+### Added
+- `--fail-on CHECKS` for CI: exit with code 3 when one of the given checks (`missing`,
+  `duplicates`, `imbalance`, `anomalies`, or `all`) finds an issue. Errors still exit with
+  code 1, invalid arguments with code 2.
+- `AnalysisResult.failed_checks(checks)`: the `--fail-on` logic for Python users, returns the
+  checks that found an issue.
+- JSON report: `schema_version` key (`1`), and a JSON Schema of the report shipped with the
+  package (`dataset_inspector/report.schema.json`).
+- `ImbalanceInfo` dataclass for class-imbalance results.
+- README: "JSON report" and "Stability" sections describing what semantic versioning covers.
+- `--sep` and `--encoding` (and `sep=` / `encoding=` in `inspect()`) to read `;`- or
+  tab-separated files and non-UTF-8 files. `--sep '\t'` or `--sep tab` for a tab.
+- A warning when the file comes out as a single column whose header contains `;`, a tab or
+  `|`: it was probably read with the wrong separator. It was silently analysed as one column.
+- `--version`.
+
+### Changed
+- **Breaking:** `AnalysisResult.class_imbalance` is a list of `ImbalanceInfo`
+  (`column`, `value_counts`, `minority_majority_ratio`), empty when no column is imbalanced. It
+  was a dict keyed by column, or `None`. In the JSON report, `class_imbalance` is a list of
+  objects (was an object or `null`) and the always-true `imbalanced` key is gone;
+  `value_counts` keys are strings, most frequent class first.
+  Migration: `for info in result.class_imbalance: info.column, info.value_counts`.
+
+### Removed
+- **Breaking:** `dataset_inspector` no longer exports `analyze`, `load_csv`,
+  `detect_id_columns`, `print_report`, `to_json` and `export_json`. Use `inspect()` and the
+  `AnalysisResult` methods: `inspect(df_or_path, ...)`, `result.print_report()`,
+  `result.to_json(path)`. The public API is now `inspect`, `AnalysisResult`, `ColumnStats`,
+  `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo` and `__version__`.
+
+### Fixed
+- On Windows, the CLI crashed with `UnicodeEncodeError` (exit code 1) when its output was
+  redirected to a file or a pipe, as in CI. Characters the output encoding cannot represent are
+  now replaced.
+- The terminal report decided its colours once, from stdout, when the package was imported:
+  `result.print_report(file=...)` wrote ANSI escape codes into the file when stdout was a
+  terminal. Colours are now decided for the stream written to, and are off when the
+  `NO_COLOR` environment variable is set.
+- A `--json` path that cannot be written (missing directory, no permission) printed a
+  traceback. It is now an error message, with exit code 1.
+- A file that is not valid UTF-8 now gets an error message suggesting `--encoding`.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added
@@ -52,7 +100,8 @@ uses [Semantic Versioning](https://semver.org/).
   (first occurrence, duplicate) pairs, class imbalance, IQR / z-score anomaly detection,
   terminal report and JSON export.
 
-[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.1.0...dev
+[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.2.0...dev
+[0.2.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.1.0
 [0.0.2]: https://pypi.org/project/dataset-inspector/0.0.2/
 [0.0.1]: https://pypi.org/project/dataset-inspector/0.0.1/
