@@ -16,6 +16,11 @@ uses [Semantic Versioning](https://semver.org/).
   package (`dataset_inspector/report.schema.json`).
 - `ImbalanceInfo` dataclass for class-imbalance results.
 - README: "JSON report" and "Stability" sections describing what semantic versioning covers.
+- `--sep` and `--encoding` (and `sep=` / `encoding=` in `inspect()`) to read `;`- or
+  tab-separated files and non-UTF-8 files. `--sep '\t'` or `--sep tab` for a tab.
+- A warning when the file comes out as a single column whose header contains `;`, a tab or
+  `|`: it was probably read with the wrong separator. It was silently analysed as one column.
+- `--version`.
 
 ### Changed
 - **Breaking:** `AnalysisResult.class_imbalance` is a list of `ImbalanceInfo`
@@ -36,6 +41,13 @@ uses [Semantic Versioning](https://semver.org/).
 - On Windows, the CLI crashed with `UnicodeEncodeError` (exit code 1) when its output was
   redirected to a file or a pipe, as in CI. Characters the output encoding cannot represent are
   now replaced.
+- The terminal report decided its colours once, from stdout, when the package was imported:
+  `result.print_report(file=...)` wrote ANSI escape codes into the file when stdout was a
+  terminal. Colours are now decided for the stream written to, and are off when the
+  `NO_COLOR` environment variable is set.
+- A `--json` path that cannot be written (missing directory, no permission) printed a
+  traceback. It is now an error message, with exit code 1.
+- A file that is not valid UTF-8 now gets an error message suggesting `--encoding`.
 
 ## [0.1.0] - 2026-12-04
 

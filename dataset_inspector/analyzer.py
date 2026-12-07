@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, TextIO
@@ -148,11 +149,45 @@ class AnalysisResult:
 # ---------------------------------------------------------------------------
 
 
-def load_csv(path: str | os.PathLike[str]) -> pd.DataFrame:
-    """Read a CSV file into a DataFrame."""
+DEFAULT_SEP = ","
+DEFAULT_ENCODING = "utf-8"
+_LIKELY_SEPARATORS = (",", ";", "\t", "|")
+
+
+def separator_hint(df: pd.DataFrame, sep: str) -> str | None:
+    """Return a message when *df*, read with *sep*, looks read with the wrong separator.
+
+    A file read with the wrong separator comes out as a single column whose header
+    still contains the real one (``a;b;label``).
+    """
+    if df.shape[1] != 1:
+        return None
+    header = str(df.columns[0])
+    for candidate in _LIKELY_SEPARATORS:
+        if candidate != sep and candidate in header:
+            shown = "\\t" if candidate == "\t" else candidate
+            return (
+                f"only one column was found, but its header contains {shown!r}: the file is "
+                f"probably {shown!r}-separated (set the separator with --sep or sep=)"
+            )
+    return None
+
+
+def load_csv(
+    path: str | os.PathLike[str],
+    sep: str = DEFAULT_SEP,
+    encoding: str = DEFAULT_ENCODING,
+) -> pd.DataFrame:
+    """Read a CSV file into a DataFrame.
+
+    Warns (``UserWarning``) when the file looks read with the wrong separator.
+    """
     logger.info("Loading CSV from %s", path)
-    df = pd.read_csv(path)
+    df = pd.read_csv(path, sep=sep, encoding=encoding)
     logger.info("Loaded %d rows x %d columns", *df.shape)
+    hint = separator_hint(df, sep)
+    if hint:
+        warnings.warn(hint, UserWarning, stacklevel=3)  # caller of inspect()
     return df
 
 

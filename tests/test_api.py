@@ -18,6 +18,29 @@ def test_inspect_from_str_path(sample_csv):
     assert inspect(str(sample_csv)).shape == (20, 6)
 
 
+def test_inspect_sep_and_encoding(tmp_path):
+    csv = tmp_path / "d.csv"
+    csv.write_bytes("ville;prix\nOrléans;1\nCréteil;2\n".encode("latin-1"))
+    result = inspect(csv, sep=";", encoding="latin-1")
+    assert result.shape == (2, 2)
+    assert list(result.dtypes) == ["ville", "prix"]
+
+
+def test_inspect_warns_on_wrong_separator(tmp_path):
+    csv = tmp_path / "d.csv"
+    csv.write_text("a;b\n1;2\n")
+    with pytest.warns(UserWarning, match="--sep or sep="):
+        result = inspect(csv)
+    assert result.shape == (1, 1)
+
+
+def test_inspect_single_column_without_other_separator_does_not_warn(tmp_path, recwarn):
+    csv = tmp_path / "d.csv"
+    csv.write_text("value\n1\n2\n")
+    inspect(csv)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
 def test_inspect_from_dataframe():
     df = pd.DataFrame({"y": ["a"] * 9 + ["b"]})
     result = inspect(df, target="y")

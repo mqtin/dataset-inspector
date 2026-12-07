@@ -5,12 +5,16 @@ from __future__ import annotations
 import argparse
 import io
 import sys
+import warnings
 
+from dataset_inspector import __version__
 from dataset_inspector.analyzer import (
     CHECKS,
+    DEFAULT_ENCODING,
     DEFAULT_IMBALANCE_THRESHOLD,
     DEFAULT_IQR_FACTOR,
     DEFAULT_MAX_CATEGORIES,
+    DEFAULT_SEP,
     DEFAULT_Z_THRESHOLD,
     AnalysisResult,
     analyze,
@@ -21,8 +25,17 @@ from dataset_inspector.utils import setup_logging
 
 # Exit codes. 2 is argparse's own code for invalid command-line usage.
 EXIT_OK = 0
-EXIT_ERROR = 1  # the input could not be read or an option value is invalid
+EXIT_ERROR = 1  # the input could not be read, an option value is invalid or the JSON not written
 EXIT_ISSUES = 3  # the analysis found issues selected with --fail-on
+
+
+def _parse_sep(value: str) -> str:
+    """Parse --sep: one character; ``\\t`` and ``tab`` stand for a tab."""
+    if value in ("\\t", "tab"):
+        return "\t"
+    if len(value) != 1:
+        raise argparse.ArgumentTypeError(f"expected a single character, got {value!r}")
+    return value
 
 
 def _parse_fail_on(value: str) -> list[str]:
@@ -64,6 +77,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--input",
         required=True,
         help="Path to the CSV file to analyze.",
+    )
+    parser.add_argument(
+        "--sep",
+        type=_parse_sep,
+        default=DEFAULT_SEP,
+        metavar="CHAR",
+        help=f"Column separator of the CSV file, e.g. ';' or '\\t' (default: '{DEFAULT_SEP}').",
+    )
+    parser.add_argument(
+        "--encoding",
+        default=DEFAULT_ENCODING,
+        metavar="ENC",
+        help=f"Text encoding of the CSV file, e.g. latin-1 (default: {DEFAULT_ENCODING}).",
     )
     parser.add_argument(
         "-t",
@@ -143,6 +169,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable debug logging.",
     )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
     return parser
 
 
@@ -157,14 +188,27 @@ def main(argv: list[str] | None = None) -> None:
         sys.stdout.reconfigure(errors="replace")
 
     try:
-        df = load_csv(args.input)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            df = load_csv(args.input, sep=args.sep, encoding=args.encoding)
     except FileNotFoundError:
         print(f"Error: file not found – {args.input}", file=sys.stderr)
+        sys.exit(EXIT_ERROR)
+    except UnicodeDecodeError as exc:
+        logger.debug("Failed to decode CSV", exc_info=True)
+        print(
+            f"Error: could not read CSV – it is not valid {args.encoding} ({exc.reason} at "
+            f"byte {exc.start}); set its encoding with --encoding, e.g. --encoding latin-1",
+            file=sys.stderr,
+        )
         sys.exit(EXIT_ERROR)
     except Exception as exc:
         logger.debug("Failed to load CSV", exc_info=True)
         print(f"Error: could not read CSV – {exc}", file=sys.stderr)
         sys.exit(EXIT_ERROR)
+    for w in caught:
+        if issubclass(w.category, UserWarning):
+            print(f"Warning: {w.message}", file=sys.stderr)
 
     ignore_cols = [c.strip() for c in args.ignore_cols.split(",") if c.strip()]
     try:
@@ -186,7 +230,12 @@ def main(argv: list[str] | None = None) -> None:
     print_report(result)
 
     if args.json:
-        export_json(result, args.json)
+        try:
+            export_json(result, args.json)
+        except OSError as exc:
+            logger.debug("Failed to write JSON report", exc_info=True)
+            print(f"Error: could not write JSON report – {exc}", file=sys.stderr)
+            sys.exit(EXIT_ERROR)
         print(f"JSON report saved to {args.json}")
 
     failures = describe_failures(result, args.fail_on)

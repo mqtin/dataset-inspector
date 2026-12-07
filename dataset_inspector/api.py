@@ -7,9 +7,11 @@ import os
 import pandas as pd
 
 from dataset_inspector.analyzer import (
+    DEFAULT_ENCODING,
     DEFAULT_IMBALANCE_THRESHOLD,
     DEFAULT_IQR_FACTOR,
     DEFAULT_MAX_CATEGORIES,
+    DEFAULT_SEP,
     DEFAULT_Z_THRESHOLD,
     AnalysisResult,
     analyze,
@@ -28,6 +30,8 @@ def inspect(
     max_categories: int = DEFAULT_MAX_CATEGORIES,
     iqr_factor: float = DEFAULT_IQR_FACTOR,
     z_threshold: float = DEFAULT_Z_THRESHOLD,
+    sep: str = DEFAULT_SEP,
+    encoding: str = DEFAULT_ENCODING,
 ) -> AnalysisResult:
     """Inspect a dataset and return an :class:`AnalysisResult`.
 
@@ -40,14 +44,19 @@ def inspect(
         >>> result.duplicate_pairs          # [(first_row, duplicate_row), ...]
         >>> result.to_json("report.json")   # strict JSON, also returned as a string
 
+    *sep* and *encoding* are used to read *data* when it is a path, and ignored
+    for a DataFrame.  A ``UserWarning`` is emitted when the file comes out as a
+    single column whose header contains another separator (``a;b;label``).
+
     Row numbers in the result are 0-based positions, header excluded.
 
     Raises:
         ValueError: unknown *target* or *ignore_cols* column, invalid threshold,
             or unknown *anomaly_method*.
         FileNotFoundError: *data* is a path that does not exist.
+        UnicodeDecodeError: the file is not valid *encoding*.
     """
-    df = data if isinstance(data, pd.DataFrame) else load_csv(data)
+    df = data if isinstance(data, pd.DataFrame) else load_csv(data, sep=sep, encoding=encoding)
     return analyze(
         df,
         target=target,
