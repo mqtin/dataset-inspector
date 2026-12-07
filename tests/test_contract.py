@@ -69,6 +69,8 @@ def test_inspect_signature():
         ("max_categories", kw, 20),
         ("iqr_factor", kw, 1.5),
         ("z_threshold", kw, 3.0),
+        ("sep", kw, ","),
+        ("encoding", kw, "utf-8"),
     ]
 
 
@@ -118,6 +120,8 @@ def test_cli_options():
         "--help",
         "-i",
         "--input",
+        "--sep",
+        "--encoding",
         "-t",
         "--target",
         "--anomaly-method",
@@ -131,6 +135,7 @@ def test_cli_options():
         "--fail-on",
         "-v",
         "--verbose",
+        "--version",
     }
 
 

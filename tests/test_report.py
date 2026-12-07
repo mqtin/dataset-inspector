@@ -1,4 +1,6 @@
+import io
 import json
+import sys
 
 import pandas as pd
 
@@ -61,3 +63,37 @@ def test_terminal_report_shows_quartiles():
     buf = io.StringIO()
     print_report(analyze(pd.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 5.0]})), file=buf)
     assert "q25=2.0000  median=3.0000  q75=4.0000" in buf.getvalue()
+
+
+class _FakeTTY(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def _report(file) -> None:
+    analyze(pd.DataFrame({"a": [1, 2, 3]})).print_report(file=file)
+
+
+def test_report_coloured_on_a_terminal(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    out = _FakeTTY()
+    _report(out)
+    assert "\033[" in out.getvalue()
+
+
+def test_report_to_a_file_has_no_colour_when_stdout_is_a_terminal(monkeypatch):
+    # Colours used to be decided once, from sys.stdout, at import time.
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr("sys.stdout", _FakeTTY())
+    buf = io.StringIO()
+    _report(buf)
+    assert "\033[" not in buf.getvalue()
+    _report(None)  # default: sys.stdout, looked up at call time
+    assert "\033[" in sys.stdout.getvalue()
+
+
+def test_no_color_env_disables_colour(monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "1")
+    out = _FakeTTY()
+    _report(out)
+    assert "\033[" not in out.getvalue()

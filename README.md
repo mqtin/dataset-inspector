@@ -45,6 +45,10 @@ python -m dataset_inspector --input data.csv --target label
 # Use z-score anomaly detection and export JSON
 python -m dataset_inspector --input data.csv --anomaly-method zscore --json report.json
 
+# Read a ';'-separated or latin-1 file (default: ',' and utf-8)
+python -m dataset_inspector --input data.csv --sep ';' --encoding latin-1
+python -m dataset_inspector --input data.tsv --sep '\t'
+
 # Exclude columns from the checks (identifier columns are excluded automatically)
 python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
 python -m dataset_inspector --input data.csv --keep-id-cols  # disable the automatic exclusion
@@ -59,6 +63,10 @@ python -m dataset_inspector --input data.csv \
 # Enable verbose / debug logging
 python -m dataset_inspector --input data.csv -v
 ```
+
+If the file comes out as a single column whose header contains `;`, a tab or `|`, a warning
+on stderr suggests the right `--sep`. The report is coloured on a terminal only, never when
+the [`NO_COLOR`](https://no-color.org) environment variable is set.
 
 ## Use in CI
 
@@ -77,7 +85,7 @@ listed on stderr.
 | Exit code | Meaning |
 |---|---|
 | `0` | Success: no issue found by the checks given to `--fail-on` (or no `--fail-on`) |
-| `1` | Error: the file could not be read, or an option value is invalid (unknown column, threshold out of range) |
+| `1` | Error: the file could not be read, an option value is invalid (unknown column, threshold out of range), or the `--json` file could not be written |
 | `2` | Invalid command-line arguments (including an unknown `--fail-on` check) |
 | `3` | At least one check given to `--fail-on` found an issue |
 
@@ -109,7 +117,8 @@ result.failed_checks(["imbalance", "anomalies"])  # ['anomalies']
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
 `ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
-`z_threshold`.
+`z_threshold`, plus `sep` and `encoding` to read a file (ignored for a DataFrame). A file that
+looks read with the wrong separator emits a `UserWarning`.
 
 Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
 row `0` is the first line after the header (line 2 of a CSV file).
