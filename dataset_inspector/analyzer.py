@@ -394,9 +394,13 @@ def detect_id_columns(df: pd.DataFrame) -> list[str]:
             or pd.api.types.is_string_dtype(s)
         ):
             continue
-        if pd.api.types.is_object_dtype(s) and not all(_is_hashable(v) for v in s):
+        if _has_unhashable(s):
             continue  # nested values (lists, objects) are not identifiers
-        if len(s) and s.notna().all() and s.is_unique:
+        if not (len(s) and s.notna().all()):
+            continue
+        # pandas < 3.1 takes texts that differ only after a NUL to be equal (is_unique too).
+        unique = pd.Series(_content_codes(s)).is_unique if _has_nul_text(s) else s.is_unique
+        if unique:
             ids.append(col)
     return ids
 
@@ -407,14 +411,70 @@ def detect_nested_columns(df: pd.DataFrame) -> list[str]:
     They come from JSON files (nested objects, arrays) and Parquet list/struct
     columns.
     """
-    nested: list[str] = []
-    for col in df.columns:
-        s = df[col]
-        # pandas' own hashing (duplicated(), is_unique) does not reliably raise on
-        # unhashable values: it can silently report equal arrays as distinct.
-        if pd.api.types.is_object_dtype(s) and not all(_is_hashable(v) for v in s):
-            nested.append(col)
-    return nested
+    return [col for col in df.columns if _has_unhashable(df[col])]
+
+
+# Kinds returned by ``infer_dtype`` for columns that hold only scalars, all hashable.
+_SCALAR_KINDS = frozenset(
+    {
+        "empty",
+        "string",
+        "bytes",
+        "integer",
+        "floating",
+        "mixed-integer-float",
+        "decimal",
+        "complex",
+        "boolean",
+        "datetime",
+        "datetime64",
+        "date",
+        "timedelta",
+        "timedelta64",
+        "time",
+        "period",
+        "interval",
+    }
+)
+
+
+def _has_unhashable(s: pd.Series) -> bool:
+    """Tell whether *s* holds unhashable values (lists, dicts, arrays).
+
+    pandas' own hashing (duplicated(), is_unique) does not reliably raise on them:
+    it can silently report equal arrays as distinct. So each value is hashed, but
+    only in columns that ``infer_dtype`` (compiled code) does not already know to
+    hold scalars only: text columns, the common case, are not scanned.
+    """
+    if not pd.api.types.is_object_dtype(s):
+        return False
+    if pd.api.types.infer_dtype(s, skipna=True) in _SCALAR_KINDS:
+        return False
+    return not all(_is_hashable(v) for v in s)
+
+
+# Values joined at a time to look for NUL: fast, with bounded memory.
+_NUL_SCAN_CHUNK = 65536
+
+
+def _has_nul_text(s: pd.Series) -> bool:
+    """Tell whether a text value of *s* contains a NUL character.
+
+    pandas < 3.1 compares such texts only up to the first NUL ("a\\x00b" equals
+    "a\\x00c") in groupby, factorize, nunique and is_unique.
+    """
+    if not (pd.api.types.is_object_dtype(s) or isinstance(s.dtype, pd.StringDtype)):
+        return False
+    kind = pd.api.types.infer_dtype(s, skipna=True)
+    if kind == "string":
+        values = s.dropna().to_numpy(dtype=object)
+        return any(
+            "\x00" in "".join(values[i : i + _NUL_SCAN_CHUNK])
+            for i in range(0, len(values), _NUL_SCAN_CHUNK)
+        )
+    if kind in ("mixed", "mixed-integer"):
+        return any(isinstance(v, str) and "\x00" in v for v in s)
+    return False
 
 
 def _is_hashable(value: Any) -> bool:
@@ -429,17 +489,30 @@ def _json_default(value: Any) -> Any:
     return value.tolist() if hasattr(value, "tolist") else repr(value)  # numpy arrays, scalars
 
 
-def _hashable(value: Any) -> Any:
-    """Return *value*, or a string standing for its content when it is unhashable."""
-    if _is_hashable(value):
-        return value
+def _content_text(value: Any) -> str:
+    """Return a text standing for the content of an unhashable *value*."""
     try:
-        text = json.dumps(value, sort_keys=True, default=_json_default)
+        return json.dumps(value, sort_keys=True, default=_json_default)
     except (TypeError, ValueError):  # keys of mixed types, circular reference…
-        text = repr(value)
-    # U+FFFE is a Unicode noncharacter: no real text value starts with it. (Not NUL:
-    # pandas 1.5 groupby takes strings that start with NUL to be equal.)
-    return f"\ufffenested:{text}"
+        return repr(value)
+
+
+def _content_codes(s: pd.Series) -> np.ndarray:
+    """Return one integer per value of *s*, equal for equal values.
+
+    Unhashable values (lists, dicts, arrays) are compared by content; text is
+    compared whole, NUL characters included. Missing values all get -1.
+    """
+    seen: dict[tuple[bool, Any], int] = {}
+    missing = s.isna().to_numpy()
+    codes = np.full(len(s), -1, dtype=np.int64)
+    for i, value in enumerate(s.to_numpy(dtype=object)):
+        if missing[i]:
+            continue
+        # The flag keeps a text apart from a nested value whose content it spells.
+        key = (False, value) if _is_hashable(value) else (True, _content_text(value))
+        codes[i] = seen.setdefault(key, len(seen))
+    return codes
 
 
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
@@ -484,11 +557,23 @@ def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
 
 
 def detect_duplicates(df: pd.DataFrame) -> tuple[int, list[tuple[int, int]]]:
-    """Return the count of duplicated rows and the (original, duplicate) index pairs."""
+    """Return the count of duplicated rows and the (original, duplicate) index pairs.
+
+    Nested values (lists, dicts, arrays) are compared by content.
+    """
     if df.empty or df.shape[1] == 0:
         return 0, []
+    # Columns that pandas cannot group correctly are replaced by integer codes:
+    # nested values (unhashable) and text containing NUL (pandas < 3.1 truncates it).
+    # Grouping by the columns themselves, not their names, allows repeated names.
+    keys = [
+        pd.Series(_content_codes(s), index=df.index)
+        if _has_unhashable(s) or _has_nul_text(s)
+        else s
+        for _, s in df.items()
+    ]
     # Group identical rows exactly (no hash-collision risk); NaN == NaN here.
-    group_ids = df.groupby(list(df.columns), dropna=False, sort=False).ngroup().to_numpy()
+    group_ids = df.groupby(keys, dropna=False, sort=False).ngroup().to_numpy()
     positions = np.arange(len(df))
     is_dup = pd.Series(group_ids).duplicated(keep="first").to_numpy()
     if not is_dup.any():
@@ -676,10 +761,7 @@ def analyze(
         raise ValueError(f"Target column contains nested values (lists or objects): {target}")
     if nested:
         logger.info("Columns with nested values: %s", nested)
-    hashable = work.copy() if nested else work
-    for col in nested:
-        hashable[col] = work[col].map(_hashable)
-    dup_count, dup_pairs = detect_duplicates(hashable)
+    dup_count, dup_pairs = detect_duplicates(work)
     # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
     with np.errstate(invalid="ignore", divide="ignore"):
         basic_stats = compute_basic_stats(work)

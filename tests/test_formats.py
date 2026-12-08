@@ -9,8 +9,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dataset_inspector import inspect
-from dataset_inspector.analyzer import FORMATS, detect_format, load_dataset
+from dataset_inspector import analyzer, inspect
+from dataset_inspector.analyzer import FORMATS, detect_format, detect_nested_columns, load_dataset
 from dataset_inspector.cli import EXIT_ERROR, main
 
 
@@ -245,6 +245,38 @@ def test_nested_values_in_dataframe():
     # inspect(df) crashed with "unhashable type" before nested values were handled.
     df = pd.DataFrame({"v": [np.array([1, 2]), np.array([1, 2]), np.array([3])], "n": [1, 1, 2]})
     assert inspect(df).duplicate_pairs == [(0, 1)]
+
+
+def test_nested_value_is_not_equal_to_text_spelling_it():
+    # Nested values used to be replaced by a text: "\ufffenested:" followed by their JSON.
+    df = pd.DataFrame({"v": [[1, 2], "\ufffenested:[1, 2]", "[1, 2]"], "n": [1, 1, 1]})
+    assert inspect(df).duplicate_row_count == 0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[1], {"a": 1}, np.array([1]), (1, [2])],
+    ids=["list", "dict", "array", "tuple-of-list"],
+)
+def test_detect_nested_columns(value):
+    df = pd.DataFrame({"v": pd.Series(["a", value, None], dtype=object), "n": [1, 2, 3]})
+    assert detect_nested_columns(df) == ["v"]
+
+
+def test_detect_nested_columns_does_not_scan_scalar_columns(monkeypatch):
+    # Text and number columns are known to be hashable without hashing each value.
+    def fail(value):
+        raise AssertionError("value scanned")
+
+    monkeypatch.setattr(analyzer, "_is_hashable", fail)
+    df = pd.DataFrame(
+        {
+            "text": pd.Series(["a", "b", None], dtype=object),
+            "num": pd.Series([1, 2.5, None], dtype=object),
+            "when": pd.Series([pd.Timestamp("2026-01-01"), None, None], dtype=object),
+        }
+    )
+    assert detect_nested_columns(df) == []
 
 
 def test_parquet_list_and_struct_columns(tmp_path):

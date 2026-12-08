@@ -38,6 +38,10 @@ uses [Semantic Versioning](https://semver.org/).
   struct columns) crashed the analysis with `TypeError: unhashable type`, including through
   `inspect(df)`. Nested values are now compared by content to find duplicate rows, and their
   columns are left out of the class-imbalance check; such a column cannot be the target.
+- With pandas older than 3.1, texts that differ only after a NUL character (`"a\x00b"` and
+  `"a\x00c"`) were taken to be equal: rows were reported as duplicates when they were not, and
+  an identifier column holding such texts was not recognised as one.
+- `detect_duplicates()` failed on a DataFrame with repeated column names.
 - `inspect(df)` with column names that are not text (`pd.DataFrame(array)` has columns `0`,
   `1`, …) put them unchanged in `ColumnStats.name`, `MissingInfo.column`,
   `AnomalyInfo.column`, `ImbalanceInfo.column` and the `ignored_columns` keys, and the JSON
