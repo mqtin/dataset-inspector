@@ -6,6 +6,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-09
+
+Fixes `inspect()` on a DataFrame or Parquet file with repeated column names, and raises
+`ValueError` for a damaged `.xz` or `.zip` file. The `parquet` extra now requires **pyarrow 12**,
+and the exception types of the public API are covered by semantic versioning. See **Changed**.
+
 ### Changed
 - The `parquet` extra requires **pyarrow 12** or later (was 10.0.1). With pyarrow 10 and 11, a
   Python process that wrote a Parquet file could crash with a segmentation fault when exiting
@@ -178,7 +184,8 @@ breaking changes for Python users and JSON consumers: see **Changed** and **Remo
   (first occurrence, duplicate) pairs, class imbalance, IQR / z-score anomaly detection,
   terminal report and JSON export.
 
-[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.3.0...dev
+[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.3.1...dev
+[0.3.1]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.3.1
 [0.3.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.1.0
