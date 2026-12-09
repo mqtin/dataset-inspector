@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         include:
           - os: windows-latest
             python-version: "3.12"
@@ -56,13 +56,13 @@ jobs:
   # The oldest pandas and numpy that pyproject.toml accepts, on the oldest supported
   # Python, so that the declared lower bounds stay true.
   test-lowest:
-    name: test (lowest deps, 3.10)
+    name: test (lowest deps, 3.11)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.10"
+          python-version: "3.11"
       - run: pip install uv
       # lowest-direct: the project's own dependencies (with the parquet extra) at their
       # minimum versions. The

@@ -23,6 +23,8 @@ uses [Semantic Versioning](https://semver.org/).
   Python.
 
 ### Changed
+- **Requires Python 3.11 or later** (3.10 reached end of life in October 2026), and
+  numpy 1.23.2 or later (the first numpy with Python 3.11 wheels).
 - **Breaking:** `ColumnStats.name` is renamed `ColumnStats.column`, like the column field of
   `MissingInfo`, `AnomalyInfo` and `ImbalanceInfo`. In the JSON report, `basic_stats[].name`
   becomes `basic_stats[].column`, and `schema_version` is now `2`.
