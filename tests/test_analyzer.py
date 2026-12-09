@@ -14,7 +14,7 @@ from dataset_inspector.analyzer import (
 
 
 def test_basic_stats_only_numeric_columns(df):
-    stats = {s.name: s for s in compute_basic_stats(df)}
+    stats = {s.column: s for s in compute_basic_stats(df)}
     assert set(stats) == {"num", "with_nan"}
     assert stats["num"].min == 1.0
     assert stats["num"].max == 100.0
@@ -82,7 +82,7 @@ def test_non_text_column_names_are_reported_as_text():
     data.loc[4, 1] = 99.0
     result = analyze(data, ignore_cols=[1])
     assert result.ignored_columns == {"1": "user"}
-    assert [s.name for s in result.basic_stats] == ["0"]
+    assert [s.column for s in result.basic_stats] == ["0"]
     assert [m.column for m in result.missing] == ["0"]
     assert [i.column for i in result.class_imbalance] == ["2"]
     columns = [a.column for a in analyze(data).anomalies]
@@ -159,7 +159,7 @@ def test_analyze_ignores_id_column_for_duplicates():
     result = analyze(data)
     assert result.ignored_columns == {"id": "id-like"}
     assert result.duplicate_pairs == [(0, 1)]
-    assert "id" not in {s.name for s in result.basic_stats}
+    assert "id" not in {s.column for s in result.basic_stats}
 
 
 def test_analyze_keep_id_columns():

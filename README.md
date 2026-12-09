@@ -137,7 +137,7 @@ schema = json.loads(
 )
 ```
 
-Its first key, `schema_version` (currently `1`), changes only when an existing key is changed
+Its first key, `schema_version` (currently `2`), changes only when an existing key is changed
 or removed. New keys can appear in a minor release, so ignore the keys you don't know.
 `NaN` and infinite values are written as `null`. `dtypes` values are pandas dtype names, which
 depend on the installed pandas version.

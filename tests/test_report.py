@@ -20,7 +20,7 @@ def test_export_json_replaces_nan_with_null(tmp_path):
     out = tmp_path / "report.json"
     export_json(analyze(data), str(out))
     report = _strict_load(out)
-    empty_stats = next(s for s in report["basic_stats"] if s["name"] == "empty")
+    empty_stats = next(s for s in report["basic_stats"] if s["column"] == "empty")
     assert empty_stats["mean"] is None
 
 

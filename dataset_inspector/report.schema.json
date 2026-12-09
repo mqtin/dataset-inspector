@@ -17,7 +17,7 @@
     "anomalies"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": { "const": 2 },
     "shape": {
       "description": "[rows, columns] of the input, ignored columns included.",
       "type": "array",
@@ -38,9 +38,9 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["name", "mean", "std", "min", "max", "median", "q25", "q75"],
+        "required": ["column", "mean", "std", "min", "max", "median", "q25", "q75"],
         "properties": {
-          "name": { "type": "string" },
+          "column": { "type": "string" },
           "mean": { "$ref": "#/$defs/number_or_null" },
           "std": { "$ref": "#/$defs/number_or_null" },
           "min": { "$ref": "#/$defs/number_or_null" },

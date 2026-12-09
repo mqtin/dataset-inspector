@@ -6,6 +6,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** `ColumnStats.name` is renamed `ColumnStats.column`, like the column field of
+  `MissingInfo`, `AnomalyInfo` and `ImbalanceInfo`. In the JSON report, `basic_stats[].name`
+  becomes `basic_stats[].column`, and `schema_version` is now `2`.
+  Migration: `stats.name` → `stats.column`, `report["basic_stats"][i]["name"]` →
+  `report["basic_stats"][i]["column"]`.
+
 ### Fixed
 - `inspect(df)` with column names that are not text (`pd.DataFrame(array)` has columns `0`,
   `1`, …) put them unchanged in `ColumnStats.name`, `MissingInfo.column`,

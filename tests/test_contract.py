@@ -91,7 +91,7 @@ def test_inspect_signature():
                 "ignored_columns",
             ],
         ),
-        (ColumnStats, ["name", "mean", "std", "min", "max", "median", "q25", "q75"]),
+        (ColumnStats, ["column", "mean", "std", "min", "max", "median", "q25", "q75"]),
         (MissingInfo, ["column", "count", "percentage"]),
         (AnomalyInfo, ["column", "row_indices", "method"]),
         (ImbalanceInfo, ["column", "value_counts", "minority_majority_ratio"]),

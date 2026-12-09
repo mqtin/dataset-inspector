@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 # Version of the JSON report layout (``AnalysisResult.to_dict()``). Bumped only on a
 # breaking change to existing keys; adding a key keeps the version.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Checks accepted by ``AnalysisResult.failed_checks()`` and the CLI's --fail-on.
 CHECKS = ("missing", "duplicates", "imbalance", "anomalies")
@@ -33,7 +33,7 @@ CHECKS = ("missing", "duplicates", "imbalance", "anomalies")
 class ColumnStats:
     """Descriptive statistics for a single numeric column."""
 
-    name: str
+    column: str
     mean: float
     std: float
     min: float
@@ -249,7 +249,7 @@ def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
             continue
         stats.append(
             ColumnStats(
-                name=str(col),
+                column=str(col),
                 mean=float(s.mean()),
                 std=float(s.std()),
                 min=float(s.min()),
