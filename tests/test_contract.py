@@ -71,6 +71,7 @@ def test_inspect_signature():
         ("z_threshold", kw, 3.0),
         ("sep", kw, ","),
         ("encoding", kw, "utf-8"),
+        ("format", kw, None),
     ]
 
 
@@ -91,7 +92,7 @@ def test_inspect_signature():
                 "ignored_columns",
             ],
         ),
-        (ColumnStats, ["name", "mean", "std", "min", "max", "median", "q25", "q75"]),
+        (ColumnStats, ["column", "mean", "std", "min", "max", "median", "q25", "q75"]),
         (MissingInfo, ["column", "count", "percentage"]),
         (AnomalyInfo, ["column", "row_indices", "method"]),
         (ImbalanceInfo, ["column", "value_counts", "minority_majority_ratio"]),
@@ -100,6 +101,15 @@ def test_inspect_signature():
 )
 def test_dataclass_fields(cls, names):
     assert [f.name for f in dataclasses.fields(cls)] == names
+
+
+def test_failed_checks_signature():
+    params = pyinspect.signature(AnalysisResult.failed_checks).parameters
+    kw = pyinspect.Parameter.KEYWORD_ONLY
+    assert [(p.name, p.kind, p.default) for p in list(params.values())[2:]] == [
+        ("max_missing", kw, 0.0),
+        ("max_duplicates", kw, 0.0),
+    ]
 
 
 def test_analysis_result_methods():
@@ -120,6 +130,7 @@ def test_cli_options():
         "--help",
         "-i",
         "--input",
+        "--format",
         "--sep",
         "--encoding",
         "-t",
@@ -133,6 +144,8 @@ def test_cli_options():
         "--keep-id-cols",
         "--json",
         "--fail-on",
+        "--max-missing",
+        "--max-duplicates",
         "-v",
         "--verbose",
         "--version",
@@ -141,6 +154,12 @@ def test_cli_options():
 
 def test_cli_exit_codes():
     assert (EXIT_OK, EXIT_ERROR, EXIT_ISSUES) == (0, 1, 3)  # 2 is argparse's usage error
+
+
+def test_cli_format_values():
+    parser = build_parser()
+    for value in ("csv", "json", "jsonl", "parquet"):
+        parser.parse_args(["-i", "x", "--format", value])
 
 
 def test_cli_fail_on_values():
@@ -176,6 +195,10 @@ def test_schema_is_shipped_and_valid():
             lambda _: inspect(pd.DataFrame({"x": [None, None], "y": ["a", "a"]})),
             id="nan-stats-and-duplicates",
         ),
+        pytest.param(
+            lambda _: inspect(pd.DataFrame({"v": [{"a": 1}, {"a": 1}], "t": [[1], [2]]})),
+            id="nested-values",
+        ),
     ],
 )
 def test_json_report_matches_schema(sample_csv, result):
@@ -199,6 +222,24 @@ def _assert_same(actual: Any, expected: Any, path: str = "$") -> None:
     else:
         assert actual == expected, path
         assert type(actual) is type(expected), f"{path}: type differs"
+
+
+def test_json_report_matches_schema_with_non_text_column_names():
+    # inspect(df) accepts any column names; the report writes them as text.
+    data = pd.DataFrame({0: [1.0, 2.0, None, 4.0, 100.0], 1: ["a", "a", "a", "a", "b"]})
+    report = json.loads(inspect(data).to_json())
+    jsonschema.validate(report, _schema(), cls=jsonschema.Draft202012Validator)
+    assert report["missing"][0]["column"] == "0"
+    assert report["class_imbalance"][0]["column"] == "1"
+
+
+def test_schema_accepts_new_values_of_choice_fields():
+    # A minor release can add an anomaly method or a reason to ignore a column: a report
+    # using one must still validate against an older copy of the schema.
+    report = json.loads(inspect(pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0, 100.0]})).to_json())
+    report["anomalies"][0]["method"] = "mad"
+    report["ignored_columns"] = {"x": "constant"}
+    jsonschema.validate(report, _schema(), cls=jsonschema.Draft202012Validator)
 
 
 def test_json_report_golden(sample_csv):

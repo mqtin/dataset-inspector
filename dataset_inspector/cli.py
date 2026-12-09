@@ -16,9 +16,12 @@ from dataset_inspector.analyzer import (
     DEFAULT_MAX_CATEGORIES,
     DEFAULT_SEP,
     DEFAULT_Z_THRESHOLD,
+    FORMAT_NAMES,
+    FORMATS,
     AnalysisResult,
     analyze,
-    load_csv,
+    detect_format,
+    load_dataset,
 )
 from dataset_inspector.report import export_json, print_report
 from dataset_inspector.utils import setup_logging
@@ -53,30 +56,73 @@ def _parse_fail_on(value: str) -> list[str]:
     return [c for c in CHECKS if c in names]  # canonical order, no repeats
 
 
-def describe_failures(result: AnalysisResult, checks: list[str]) -> list[str]:
+def _parse_percentage(value: str) -> float:
+    """Parse --max-missing / --max-duplicates: a percentage, ``5`` or ``5%``."""
+    text = value.strip().removesuffix("%").strip()
+    try:
+        number = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"expected a percentage such as 5 or 0.1%, got {value!r}"
+        ) from None
+    if not 0 <= number <= 100:
+        raise argparse.ArgumentTypeError(f"expected a percentage in [0, 100], got {value!r}")
+    return number
+
+
+def describe_failures(
+    result: AnalysisResult,
+    checks: list[str],
+    max_missing: float = 0.0,
+    max_duplicates: float = 0.0,
+) -> list[str]:
     """Describe each check of *checks* that found an issue in *result*."""
+    n_missing = len(result._missing_above(max_missing))
+    rows = result.shape[0]
+    dup_share = result.duplicate_row_count / rows * 100 if rows else 0.0
     details = {
-        "missing": f"{len(result.missing)} column(s) with missing values",
-        "duplicates": f"{result.duplicate_row_count} duplicate row(s)",
+        "missing": (
+            f"{n_missing} column(s) with more than {max_missing:g}% missing values"
+            if max_missing
+            else f"{n_missing} column(s) with missing values"
+        ),
+        "duplicates": (
+            f"{result.duplicate_row_count} duplicate row(s), {dup_share:.3g}% of the rows, "
+            f"more than {max_duplicates:g}%"
+            if max_duplicates
+            else f"{result.duplicate_row_count} duplicate row(s)"
+        ),
         "imbalance": f"{len(result.class_imbalance)} imbalanced column(s)",
         "anomalies": (
             f"{len({i for a in result.anomalies for i in a.row_indices})} row(s) flagged "
             f"in {len(result.anomalies)} column(s)"
         ),
     }
-    return [f"{c} ({details[c]})" for c in result.failed_checks(checks)]
+    failed = result.failed_checks(checks, max_missing=max_missing, max_duplicates=max_duplicates)
+    return [f"{c} ({details[c]})" for c in failed]
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dataset-inspector",
-        description="Analyze a CSV dataset and detect common data issues before ML training.",
+        description="Analyze a dataset (CSV, JSON, JSON Lines or Parquet) and detect common "
+        "data issues before ML training.",
     )
     parser.add_argument(
         "-i",
         "--input",
         required=True,
-        help="Path to the CSV file to analyze.",
+        help="Path to the file to analyze. Its format comes from the extension: .json, "
+        ".jsonl/.ndjson, .parquet/.pq (optionally followed by .gz, .bz2 or .xz), anything "
+        "else is read as CSV. See --format.",
+    )
+    parser.add_argument(
+        "--format",
+        choices=FORMATS,
+        default=None,
+        help="Format of the input file, when its extension does not tell: csv, json (an "
+        "array of objects, one per row), jsonl (one object per line) or parquet (needs "
+        "pyarrow: pip install 'dataset-inspector[parquet]').",
     )
     parser.add_argument(
         "--sep",
@@ -89,7 +135,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--encoding",
         default=DEFAULT_ENCODING,
         metavar="ENC",
-        help=f"Text encoding of the CSV file, e.g. latin-1 (default: {DEFAULT_ENCODING}).",
+        help="Text encoding of the CSV, JSON or JSON Lines file, e.g. latin-1 "
+        f"(default: {DEFAULT_ENCODING}).",
     )
     parser.add_argument(
         "-t",
@@ -164,6 +211,22 @@ def build_parser() -> argparse.ArgumentParser:
         f"{EXIT_ERROR} (unreadable file, invalid value) or 2 (invalid arguments).",
     )
     parser.add_argument(
+        "--max-missing",
+        type=_parse_percentage,
+        default=None,
+        metavar="PCT",
+        help="With --fail-on missing: tolerate up to PCT%% missing values per column, e.g. 5 "
+        "or 5%% (default: 0, any missing value fails).",
+    )
+    parser.add_argument(
+        "--max-duplicates",
+        type=_parse_percentage,
+        default=None,
+        metavar="PCT",
+        help="With --fail-on duplicates: tolerate up to PCT%% of duplicate rows, e.g. 0.1%% "
+        "(default: 0, any duplicate row fails).",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -179,7 +242,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """Entry point for the CLI."""
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    for option, value, check in (
+        ("--max-missing", args.max_missing, "missing"),
+        ("--max-duplicates", args.max_duplicates, "duplicates"),
+    ):
+        if value is not None and check not in args.fail_on:
+            parser.error(f"{option} has no effect without --fail-on {check} (or all)")
     logger = setup_logging(verbose=args.verbose)
     # The report uses box-drawing characters and may contain any column name. When
     # stdout is redirected on Windows its encoding is a legacy code page (cp1252…)
@@ -187,24 +257,26 @@ def main(argv: list[str] | None = None) -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")
 
+    fmt = args.format or detect_format(args.input)
+    name = FORMAT_NAMES[fmt]
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", UserWarning)
-            df = load_csv(args.input, sep=args.sep, encoding=args.encoding)
+            df = load_dataset(args.input, format=fmt, sep=args.sep, encoding=args.encoding)
     except FileNotFoundError:
         print(f"Error: file not found – {args.input}", file=sys.stderr)
         sys.exit(EXIT_ERROR)
     except UnicodeDecodeError as exc:
-        logger.debug("Failed to decode CSV", exc_info=True)
+        logger.debug("Failed to decode %s", name, exc_info=True)
         print(
-            f"Error: could not read CSV – it is not valid {args.encoding} ({exc.reason} at "
+            f"Error: could not read {name} – it is not valid {args.encoding} ({exc.reason} at "
             f"byte {exc.start}); set its encoding with --encoding, e.g. --encoding latin-1",
             file=sys.stderr,
         )
         sys.exit(EXIT_ERROR)
     except Exception as exc:
-        logger.debug("Failed to load CSV", exc_info=True)
-        print(f"Error: could not read CSV – {exc}", file=sys.stderr)
+        logger.debug("Failed to load %s", name, exc_info=True)
+        print(f"Error: could not read {name} – {exc}", file=sys.stderr)
         sys.exit(EXIT_ERROR)
     for w in caught:
         if issubclass(w.category, UserWarning):
@@ -238,7 +310,12 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(EXIT_ERROR)
         print(f"JSON report saved to {args.json}")
 
-    failures = describe_failures(result, args.fail_on)
+    failures = describe_failures(
+        result,
+        args.fail_on,
+        max_missing=args.max_missing or 0.0,
+        max_duplicates=args.max_duplicates or 0.0,
+    )
     if failures:
         print(f"Failed checks (--fail-on): {'; '.join(failures)}", file=sys.stderr)
         sys.exit(EXIT_ISSUES)

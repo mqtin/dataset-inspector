@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -13,7 +14,7 @@ from dataset_inspector.analyzer import (
 
 
 def test_basic_stats_only_numeric_columns(df):
-    stats = {s.name: s for s in compute_basic_stats(df)}
+    stats = {s.column: s for s in compute_basic_stats(df)}
     assert set(stats) == {"num", "with_nan"}
     assert stats["num"].min == 1.0
     assert stats["num"].max == 100.0
@@ -55,6 +56,37 @@ def test_class_imbalance_value_counts_keys_are_strings_most_frequent_first():
     data = pd.DataFrame({"y": [1] + [0] * 9})
     (info,) = detect_class_imbalance(data, target="y")
     assert list(info.value_counts.items()) == [("0", 9), ("1", 1)]
+
+
+def test_class_imbalance_keeps_classes_with_the_same_text_apart():
+    # 1 and "1" are two classes: str() alone would key both as "1" and lose a count.
+    data = pd.DataFrame({"y": ["x"] * 30 + [1] * 10 + ["1"] * 2}, dtype=object)
+    (info,) = detect_class_imbalance(data, target="y")
+    assert info.value_counts == {"x": 30, "1 (int)": 10, "1 (str)": 2}
+    assert sum(info.value_counts.values()) == len(data)
+    assert info.minority_majority_ratio == round(2 / 30, 4)
+
+
+def test_class_imbalance_labels_stay_distinct_when_a_class_spells_another():
+    data = pd.DataFrame({"y": ["x"] * 30 + [1] * 10 + ["1"] * 3 + ["1 (int)"] * 2}, dtype=object)
+    (info,) = detect_class_imbalance(data, target="y")
+    assert sum(info.value_counts.values()) == len(data)
+    assert len(info.value_counts) == 4
+
+
+def test_non_text_column_names_are_reported_as_text():
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame(rng.normal(size=(50, 2)))
+    data[2] = ["a"] * 45 + ["b"] * 5
+    data.loc[3, 0] = np.nan
+    data.loc[4, 1] = 99.0
+    result = analyze(data, ignore_cols=[1])
+    assert result.ignored_columns == {"1": "user"}
+    assert [s.column for s in result.basic_stats] == ["0"]
+    assert [m.column for m in result.missing] == ["0"]
+    assert [i.column for i in result.class_imbalance] == ["2"]
+    columns = [a.column for a in analyze(data).anomalies]
+    assert "1" in columns and all(isinstance(c, str) for c in columns)
 
 
 def test_anomalies_iqr(df):
@@ -102,6 +134,24 @@ def test_duplicates_empty_dataframe():
     assert detect_duplicates(pd.DataFrame()) == (0, [])
 
 
+@pytest.mark.parametrize("dtype", [object, "string"])
+def test_duplicates_compare_text_after_nul(dtype):
+    # pandas < 3.1 groups texts that differ only after a NUL character together.
+    text = pd.Series(["\x00x", "\x00y", "a\x00b", "a\x00c", "a\x00c"], dtype=dtype)
+    data = pd.DataFrame({"t": text, "n": [1] * 5})
+    assert detect_duplicates(data) == (1, [(3, 4)])
+
+
+def test_duplicates_text_after_nul_with_missing_values():
+    data = pd.DataFrame({"t": ["\x00x", "\x00y", None, None], "n": [1] * 4})
+    assert detect_duplicates(data) == (1, [(2, 3)])
+
+
+def test_duplicates_with_repeated_column_names():
+    data = pd.DataFrame([["\x00x", 1], ["\x00y", 1], ["\x00y", 1]], columns=["c", "c"])
+    assert detect_duplicates(data) == (1, [(1, 2)])
+
+
 @pytest.mark.parametrize("name", ["id", "ID", "user_id", "userId", "order-id", "Unnamed: 0"])
 def test_detect_id_columns_by_name(name):
     data = pd.DataFrame({name: [1, 2, 3], "x": [1, 1, 1]})
@@ -117,6 +167,11 @@ def test_detect_id_columns_requires_unique_int_or_text(values):
     assert detect_id_columns(pd.DataFrame({"id": values})) == []
 
 
+def test_detect_id_columns_compares_text_after_nul():
+    data = pd.DataFrame({"id": ["\x00a", "\x00b", "\x00c"], "x": [1, 1, 1]})
+    assert detect_id_columns(data) == ["id"]
+
+
 @pytest.mark.parametrize("name", ["paid", "valid", "width", "x"])
 def test_detect_id_columns_ignores_regular_names(name):
     assert detect_id_columns(pd.DataFrame({name: [1, 2, 3]})) == []
@@ -127,7 +182,7 @@ def test_analyze_ignores_id_column_for_duplicates():
     result = analyze(data)
     assert result.ignored_columns == {"id": "id-like"}
     assert result.duplicate_pairs == [(0, 1)]
-    assert "id" not in {s.name for s in result.basic_stats}
+    assert "id" not in {s.column for s in result.basic_stats}
 
 
 def test_analyze_keep_id_columns():

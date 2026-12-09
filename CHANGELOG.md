@@ -6,6 +6,58 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+Reads JSON, JSON Lines and Parquet files, and lets `--fail-on` tolerate a share of missing values
+and duplicate rows. This release has breaking changes: it requires **Python 3.11**,
+`ColumnStats.name` is renamed `ColumnStats.column`, and the JSON report moves to
+`schema_version` 2. See **Changed**.
+
+### Added
+- JSON, JSON Lines and Parquet input, chosen from the file extension (`.json`, `.jsonl`,
+  `.ndjson`, `.parquet`, `.pq`, optionally followed by `.gz`, `.bz2` or `.xz` for JSON).
+  Any other extension is still read as CSV.
+- `--format` (and `format=` in `inspect()`) to set the input format when the extension does not
+  tell: `csv`, `json`, `jsonl` or `parquet`.
+- `parquet` extra: `pip install 'dataset-inspector[parquet]'` installs pyarrow. Reading a
+  Parquet file without it is an error (exit code 1) that says what to install.
+- `--max-missing PCT` and `--max-duplicates PCT` set how many issues `--fail-on` tolerates:
+  `missing` fails only when a column has more than PCT % missing values, `duplicates` only when
+  more than PCT % of the rows are duplicates (`--max-missing 5%`, `--max-duplicates 0.1%`).
+  The default, 0, keeps failing on any issue. Given without their check in `--fail-on`, they
+  are an invalid argument (exit code 2).
+- `AnalysisResult.failed_checks(max_missing=..., max_duplicates=...)`: the same thresholds in
+  Python.
+
+### Changed
+- **Requires Python 3.11 or later** (3.10 reached end of life in October 2026), and
+  numpy 1.23.2 or later (the first numpy with Python 3.11 wheels).
+- **Breaking:** `ColumnStats.name` is renamed `ColumnStats.column`, like the column field of
+  `MissingInfo`, `AnomalyInfo` and `ImbalanceInfo`. In the JSON report, `basic_stats[].name`
+  becomes `basic_stats[].column`, and `schema_version` is now `2`.
+  Migration: `stats.name` → `stats.column`, `report["basic_stats"][i]["name"]` →
+  `report["basic_stats"][i]["column"]`.
+- JSON Schema: `anomalies[].method` and the `ignored_columns` values accept any text instead
+  of a closed list (`iqr`/`zscore`, `user`/`id-like`), so that a value added in a minor release
+  does not fail the validation of a report against an older copy of the schema. The README
+  says which values can be added, and that `--fail-on all` includes checks added later.
+
+### Fixed
+- A dataset with nested values (lists, dicts, arrays: JSON objects and arrays, Parquet list and
+  struct columns) crashed the analysis with `TypeError: unhashable type`, including through
+  `inspect(df)`. Nested values are now compared by content to find duplicate rows, and their
+  columns are left out of the class-imbalance check; such a column cannot be the target.
+- With pandas older than 3.1, texts that differ only after a NUL character (`"a\x00b"` and
+  `"a\x00c"`) were taken to be equal: rows were reported as duplicates when they were not, and
+  an identifier column holding such texts was not recognised as one.
+- `inspect(df)` with column names that are not text (`pd.DataFrame(array)` has columns `0`,
+  `1`, …) put them unchanged in `ColumnStats.name`, `MissingInfo.column`,
+  `AnomalyInfo.column`, `ImbalanceInfo.column` and the `ignored_columns` keys, and the JSON
+  report did not match its schema. Column names are now always written as text, as in `dtypes`.
+- Class imbalance: classes of different types with the same text (`1` and `"1"` in a column of
+  mixed types) shared one `value_counts` key, and the count of one of them was lost. They now
+  get their type name: `"1 (int)"`, `"1 (str)"`.
+
 ## [0.2.0] - 2026-12-07
 
 The public API and the JSON report are now in the form planned for 1.0. This release has
@@ -100,7 +152,8 @@ breaking changes for Python users and JSON consumers: see **Changed** and **Remo
   (first occurrence, duplicate) pairs, class imbalance, IQR / z-score anomaly detection,
   terminal report and JSON export.
 
-[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.2.0...dev
+[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.3.0...dev
+[0.3.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.1.0
 [0.0.2]: https://pypi.org/project/dataset-inspector/0.0.2/

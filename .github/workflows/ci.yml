@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         include:
           - os: windows-latest
             python-version: "3.12"
@@ -56,21 +56,22 @@ jobs:
   # The oldest pandas and numpy that pyproject.toml accepts, on the oldest supported
   # Python, so that the declared lower bounds stay true.
   test-lowest:
-    name: test (lowest deps, 3.10)
+    name: test (lowest deps, 3.11)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.10"
+          python-version: "3.11"
       - run: pip install uv
-      # lowest-direct: the project's own dependencies at their minimum versions. The
+      # lowest-direct: the project's own dependencies (with the parquet extra) at their
+      # minimum versions. The
       # test tools are installed in a second step so they keep their latest versions;
       # they don't depend on pandas or numpy, so they leave them untouched.
-      - run: uv pip install --system --resolution lowest-direct -e .
+      - run: uv pip install --system --resolution lowest-direct -e ".[parquet]"
       - run: uv pip install --system pytest jsonschema
-      - name: Show pandas and numpy versions
-        run: python -c "import numpy, pandas; print('pandas', pandas.__version__, '/ numpy', numpy.__version__)"
+      - name: Show pandas, numpy and pyarrow versions
+        run: python -c "import numpy, pandas, pyarrow; print('pandas', pandas.__version__, '/ numpy', numpy.__version__, '/ pyarrow', pyarrow.__version__)"
       - run: pytest -v
 
   # Informational only: GitHub's macOS runners are sometimes unavailable for a long

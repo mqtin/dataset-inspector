@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import bz2
+import gzip
+import json
 import logging
+import lzma
 import os
 import re
 import warnings
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, TextIO
+from pathlib import Path
+from typing import IO, Any, TextIO
 
 import numpy as np
 import pandas as pd
@@ -17,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 # Version of the JSON report layout (``AnalysisResult.to_dict()``). Bumped only on a
 # breaking change to existing keys; adding a key keeps the version.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Checks accepted by ``AnalysisResult.failed_checks()`` and the CLI's --fail-on.
 CHECKS = ("missing", "duplicates", "imbalance", "anomalies")
@@ -32,7 +38,7 @@ CHECKS = ("missing", "duplicates", "imbalance", "anomalies")
 class ColumnStats:
     """Descriptive statistics for a single numeric column."""
 
-    name: str
+    column: str
     mean: float
     std: float
     min: float
@@ -65,9 +71,20 @@ class ImbalanceInfo:
     """A column whose minority/majority class count ratio is below the threshold."""
 
     column: str
-    # class -> count, most frequent first; classes are written as strings (str(value))
+    # class -> count, most frequent first. Classes are written as strings (str(value));
+    # classes of different types with the same text get their type: "1 (int)", "1 (str)"
     value_counts: dict[str, int]
     minority_majority_ratio: float  # rounded to 4 decimals
+
+
+def _check_percentage(name: str, value: float) -> None:
+    if not 0 <= value <= 100:
+        raise ValueError(f"{name} must be a percentage in [0, 100], got {value}")
+
+
+def _above(count: int, total: int, max_percentage: float) -> bool:
+    """Tell whether *count* is more than *max_percentage* % of *total*."""
+    return count * 100 > max_percentage * total
 
 
 @dataclass
@@ -100,7 +117,13 @@ class AnalysisResult:
             export_json(self, path)
         return to_json(self)
 
-    def failed_checks(self, checks: str | Iterable[str] = CHECKS) -> list[str]:
+    def failed_checks(
+        self,
+        checks: str | Iterable[str] = CHECKS,
+        *,
+        max_missing: float = 0.0,
+        max_duplicates: float = 0.0,
+    ) -> list[str]:
         """Return the checks among *checks* that found an issue.
 
         *checks* is one name or several among ``"missing"``, ``"duplicates"``,
@@ -110,8 +133,15 @@ class AnalysisResult:
             >>> result.failed_checks(["missing", "duplicates"])
             ['duplicates']
 
+        *max_missing* and *max_duplicates* are the percentages of issues tolerated,
+        from 0 (the default: any issue fails) to 100.  ``"missing"`` fails when a
+        column has more than *max_missing* % of missing values, ``"duplicates"``
+        when more than *max_duplicates* % of the rows are duplicates::
+
+            >>> result.failed_checks(max_missing=5, max_duplicates=0.1)
+
         Raises:
-            ValueError: unknown check name.
+            ValueError: unknown check name, or a percentage outside [0, 100].
         """
         names = {checks} if isinstance(checks, str) else set(checks)
         unknown = sorted(names.difference(CHECKS))
@@ -119,13 +149,20 @@ class AnalysisResult:
             raise ValueError(
                 f"Unknown check(s): {', '.join(unknown)} (choose from {', '.join(CHECKS)})"
             )
+        _check_percentage("max_missing", max_missing)
+        _check_percentage("max_duplicates", max_duplicates)
         found = {
-            "missing": bool(self.missing),
-            "duplicates": self.duplicate_row_count > 0,
+            "missing": bool(self._missing_above(max_missing)),
+            "duplicates": _above(self.duplicate_row_count, self.shape[0], max_duplicates),
             "imbalance": bool(self.class_imbalance),
             "anomalies": bool(self.anomalies),
         }
         return [c for c in CHECKS if c in names and found[c]]
+
+    def _missing_above(self, max_missing: float) -> list[MissingInfo]:
+        """Columns with more than *max_missing* % of missing values (exact counts, not
+        the rounded ``MissingInfo.percentage``)."""
+        return [m for m in self.missing if _above(m.count, self.shape[0], max_missing)]
 
     # ----- serialisation helpers ----- #
     def to_dict(self) -> dict[str, Any]:
@@ -173,19 +210,146 @@ def separator_hint(df: pd.DataFrame, sep: str) -> str | None:
     return None
 
 
-def load_csv(
+# Input formats accepted by load_dataset() / --format, with their display names.
+FORMATS = ("csv", "json", "jsonl", "parquet")
+FORMAT_NAMES = {"csv": "CSV", "json": "JSON", "jsonl": "JSON Lines", "parquet": "Parquet"}
+_EXTENSION_FORMATS = {
+    ".json": "json",
+    ".jsonl": "jsonl",
+    ".ndjson": "jsonl",
+    ".parquet": "parquet",
+    ".pq": "parquet",
+}
+# Compressed text files, recognised by their last suffix (data.jsonl.gz).
+_COMPRESSED_OPENERS: dict[str, Callable[..., IO[str]]] = {
+    ".gz": gzip.open,
+    ".bz2": bz2.open,
+    ".xz": lzma.open,
+}
+_COMPRESSION_SUFFIXES = (*_COMPRESSED_OPENERS, ".zip", ".zst")
+
+
+def detect_format(path: str | os.PathLike[str]) -> str:
+    """Return the format of *path* from its extension, ``"csv"`` when unknown.
+
+    A compression suffix is skipped: ``data.jsonl.gz`` is JSON Lines.
+    """
+    suffixes = [s.lower() for s in Path(path).suffixes]
+    if suffixes and suffixes[-1] in _COMPRESSION_SUFFIXES:
+        suffixes.pop()
+    return _EXTENSION_FORMATS.get(suffixes[-1], "csv") if suffixes else "csv"
+
+
+def _open_text(path: str | os.PathLike[str], encoding: str) -> IO[str]:
+    suffix = Path(path).suffix.lower()
+    if suffix in _COMPRESSION_SUFFIXES and suffix not in _COMPRESSED_OPENERS:
+        supported = ", ".join(_COMPRESSED_OPENERS)
+        raise ValueError(f"{suffix} compression is not supported for JSON (use {supported})")
+    opener = _COMPRESSED_OPENERS.get(suffix)
+    if opener is not None:
+        return opener(path, "rt", encoding=encoding)
+    return open(path, encoding=encoding)
+
+
+def _json_type(value: Any) -> str:
+    """Name of the JSON type of a value decoded by json.load()."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    return "string"
+
+
+def _records_to_frame(records: list[Any], where: Callable[[int], str]) -> pd.DataFrame:
+    for i, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise ValueError(
+                f"{where(i)} is a JSON {_json_type(record)}, expected an object "
+                "(one object per row, keys are the columns)"
+            )
+    frame: pd.DataFrame = pd.DataFrame(records)  # typed as Any by pandas-stubs
+    return frame
+
+
+def _read_json(path: str | os.PathLike[str], encoding: str) -> pd.DataFrame:
+    """Read a JSON array of objects, one object per row."""
+    with _open_text(path, encoding) as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"invalid JSON: {exc}") from None
+    if not isinstance(data, list):
+        hint = " (for one object per line, use a .jsonl file or --format jsonl)"
+        raise ValueError(
+            f"expected a JSON array of objects, one per row, got a JSON "
+            f"{_json_type(data)}{hint if isinstance(data, dict) else ''}"
+        )
+    return _records_to_frame(data, lambda i: f"array element {i}")
+
+
+def _read_jsonl(path: str | os.PathLike[str], encoding: str) -> pd.DataFrame:
+    """Read JSON Lines: one object per line, blank lines skipped."""
+    records: list[Any] = []
+    line_numbers: list[int] = []
+    with _open_text(path, encoding) as f:
+        for number, line in enumerate(f, start=1):
+            if not line.strip():
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"line {number} is not valid JSON: {exc}") from None
+            line_numbers.append(number)
+    return _records_to_frame(records, lambda i: f"line {line_numbers[i]}")
+
+
+def _read_parquet(path: str | os.PathLike[str]) -> pd.DataFrame:
+    try:
+        return pd.read_parquet(path)
+    except ImportError as exc:
+        raise ImportError(
+            "reading Parquet files needs pyarrow: pip install 'dataset-inspector[parquet]'"
+        ) from exc
+
+
+def load_dataset(
     path: str | os.PathLike[str],
+    format: str | None = None,
     sep: str = DEFAULT_SEP,
     encoding: str = DEFAULT_ENCODING,
 ) -> pd.DataFrame:
-    """Read a CSV file into a DataFrame.
+    """Read a dataset file into a DataFrame.
 
-    Warns (``UserWarning``) when the file looks read with the wrong separator.
+    *format* is one of :data:`FORMATS`; ``None`` detects it from the extension
+    (see :func:`detect_format`).  *sep* is used for CSV only, *encoding* for the
+    text formats (CSV, JSON, JSON Lines).  Warns (``UserWarning``) when a CSV
+    file looks read with the wrong separator.
+
+    Raises:
+        ValueError: unknown *format*, or a JSON file that is not an array of
+            objects / a JSON Lines file with a line that is not an object.
+        ImportError: Parquet file without pyarrow installed.
     """
-    logger.info("Loading CSV from %s", path)
-    df = pd.read_csv(path, sep=sep, encoding=encoding)
+    fmt = detect_format(path) if format is None else format
+    if fmt not in FORMATS:
+        raise ValueError(f"Unknown format: {fmt!r} (choose from {', '.join(FORMATS)})")
+    logger.info("Loading %s from %s", FORMAT_NAMES[fmt], path)
+    if fmt == "csv":
+        df = pd.read_csv(path, sep=sep, encoding=encoding)
+    elif fmt == "json":
+        df = _read_json(path, encoding)
+    elif fmt == "jsonl":
+        df = _read_jsonl(path, encoding)
+    else:
+        df = _read_parquet(path)
     logger.info("Loaded %d rows x %d columns", *df.shape)
-    hint = separator_hint(df, sep)
+    hint = separator_hint(df, sep) if fmt == "csv" else None
     if hint:
         warnings.warn(hint, UserWarning, stacklevel=3)  # caller of inspect()
     return df
@@ -230,9 +394,125 @@ def detect_id_columns(df: pd.DataFrame) -> list[str]:
             or pd.api.types.is_string_dtype(s)
         ):
             continue
-        if len(s) and s.notna().all() and s.is_unique:
+        if _has_unhashable(s):
+            continue  # nested values (lists, objects) are not identifiers
+        if not (len(s) and s.notna().all()):
+            continue
+        # pandas < 3.1 takes texts that differ only after a NUL to be equal (is_unique too).
+        unique = pd.Series(_content_codes(s)).is_unique if _has_nul_text(s) else s.is_unique
+        if unique:
             ids.append(col)
     return ids
+
+
+def detect_nested_columns(df: pd.DataFrame) -> list[str]:
+    """Return columns holding unhashable values: lists, objects (dicts), arrays.
+
+    They come from JSON files (nested objects, arrays) and Parquet list/struct
+    columns.
+    """
+    return [col for col in df.columns if _has_unhashable(df[col])]
+
+
+# Kinds returned by ``infer_dtype`` for columns that hold only scalars, all hashable.
+_SCALAR_KINDS = frozenset(
+    {
+        "empty",
+        "string",
+        "bytes",
+        "integer",
+        "floating",
+        "mixed-integer-float",
+        "decimal",
+        "complex",
+        "boolean",
+        "datetime",
+        "datetime64",
+        "date",
+        "timedelta",
+        "timedelta64",
+        "time",
+        "period",
+        "interval",
+    }
+)
+
+
+def _has_unhashable(s: pd.Series) -> bool:
+    """Tell whether *s* holds unhashable values (lists, dicts, arrays).
+
+    pandas' own hashing (duplicated(), is_unique) does not reliably raise on them:
+    it can silently report equal arrays as distinct. So each value is hashed, but
+    only in columns that ``infer_dtype`` (compiled code) does not already know to
+    hold scalars only: text columns, the common case, are not scanned.
+    """
+    if not pd.api.types.is_object_dtype(s):
+        return False
+    if pd.api.types.infer_dtype(s, skipna=True) in _SCALAR_KINDS:
+        return False
+    return not all(_is_hashable(v) for v in s)
+
+
+# Values joined at a time to look for NUL: fast, with bounded memory.
+_NUL_SCAN_CHUNK = 65536
+
+
+def _has_nul_text(s: pd.Series) -> bool:
+    """Tell whether a text value of *s* contains a NUL character.
+
+    pandas < 3.1 compares such texts only up to the first NUL ("a\\x00b" equals
+    "a\\x00c") in groupby, factorize, nunique and is_unique.
+    """
+    if not (pd.api.types.is_object_dtype(s) or isinstance(s.dtype, pd.StringDtype)):
+        return False
+    kind = pd.api.types.infer_dtype(s, skipna=True)
+    if kind == "string":
+        values = s.dropna().to_numpy(dtype=object)
+        return any(
+            "\x00" in "".join(values[i : i + _NUL_SCAN_CHUNK])
+            for i in range(0, len(values), _NUL_SCAN_CHUNK)
+        )
+    if kind in ("mixed", "mixed-integer"):
+        return any(isinstance(v, str) and "\x00" in v for v in s)
+    return False
+
+
+def _is_hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _json_default(value: Any) -> Any:
+    return value.tolist() if hasattr(value, "tolist") else repr(value)  # numpy arrays, scalars
+
+
+def _content_text(value: Any) -> str:
+    """Return a text standing for the content of an unhashable *value*."""
+    try:
+        return json.dumps(value, sort_keys=True, default=_json_default)
+    except (TypeError, ValueError):  # keys of mixed types, circular reference…
+        return repr(value)
+
+
+def _content_codes(s: pd.Series) -> np.ndarray:
+    """Return one integer per value of *s*, equal for equal values.
+
+    Unhashable values (lists, dicts, arrays) are compared by content; text is
+    compared whole, NUL characters included. Missing values all get -1.
+    """
+    seen: dict[tuple[bool, Any], int] = {}
+    missing = s.isna().to_numpy()
+    codes = np.full(len(s), -1, dtype=np.int64)
+    for i, value in enumerate(s.to_numpy(dtype=object)):
+        if missing[i]:
+            continue
+        # The flag keeps a text apart from a nested value whose content it spells.
+        key = (False, value) if _is_hashable(value) else (True, _content_text(value))
+        codes[i] = seen.setdefault(key, len(seen))
+    return codes
 
 
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
@@ -243,11 +523,11 @@ def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
         s = numeric[col]
         if s.notna().sum() == 0:  # all-missing column: nothing to compute
             nan = float("nan")
-            stats.append(ColumnStats(col, nan, nan, nan, nan, nan, nan, nan))
+            stats.append(ColumnStats(str(col), nan, nan, nan, nan, nan, nan, nan))
             continue
         stats.append(
             ColumnStats(
-                name=col,
+                column=str(col),
                 mean=float(s.mean()),
                 std=float(s.std()),
                 min=float(s.min()),
@@ -268,7 +548,7 @@ def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
         if n_missing > 0:
             result.append(
                 MissingInfo(
-                    column=col,
+                    column=str(col),
                     count=n_missing,
                     percentage=round(n_missing / len(df) * 100, 2),
                 )
@@ -277,11 +557,23 @@ def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
 
 
 def detect_duplicates(df: pd.DataFrame) -> tuple[int, list[tuple[int, int]]]:
-    """Return the count of duplicated rows and the (original, duplicate) index pairs."""
+    """Return the count of duplicated rows and the (original, duplicate) index pairs.
+
+    Nested values (lists, dicts, arrays) are compared by content.
+    """
     if df.empty or df.shape[1] == 0:
         return 0, []
+    # Columns that pandas cannot group correctly are replaced by integer codes:
+    # nested values (unhashable) and text containing NUL (pandas < 3.1 truncates it).
+    # Grouping by the columns themselves, not their names, allows repeated names.
+    keys = [
+        pd.Series(_content_codes(s), index=df.index)
+        if _has_unhashable(s) or _has_nul_text(s)
+        else s
+        for _, s in df.items()
+    ]
     # Group identical rows exactly (no hash-collision risk); NaN == NaN here.
-    group_ids = df.groupby(list(df.columns), dropna=False, sort=False).ngroup().to_numpy()
+    group_ids = df.groupby(keys, dropna=False, sort=False).ngroup().to_numpy()
     positions = np.arange(len(df))
     is_dup = pd.Series(group_ids).duplicated(keep="first").to_numpy()
     if not is_dup.any():
@@ -289,6 +581,29 @@ def detect_duplicates(df: pd.DataFrame) -> tuple[int, list[tuple[int, int]]]:
     first_pos = pd.Series(positions).groupby(group_ids).transform("min").to_numpy()
     pairs = [(int(first_pos[p]), int(p)) for p in positions[is_dup]]
     return len(pairs), pairs
+
+
+def _class_labels(classes: Iterable[Any]) -> list[str]:
+    """Return one distinct text per class, to key ``ImbalanceInfo.value_counts``.
+
+    A class is written as ``str(value)``.  Classes of different types can have the
+    same text (``1`` and ``"1"`` in a column of mixed types): each of them then gets
+    its type name, ``"1 (int)"`` and ``"1 (str)"``, so that no count is lost.
+    """
+    values = list(classes)
+    texts = [str(v) for v in values]
+    shared = {t for t, n in Counter(texts).items() if n > 1}
+    labels: list[str] = []
+    seen: set[str] = set()
+    for value, text in zip(values, texts, strict=True):
+        label = f"{text} ({type(value).__name__})" if text in shared else text
+        # Still taken (same type name, or a class whose text spells this label): number it.
+        unique, n = label, 2
+        while unique in seen:
+            unique, n = f"{label} #{n}", n + 1
+        seen.add(unique)
+        labels.append(unique)
+    return labels
 
 
 def detect_class_imbalance(
@@ -329,8 +644,10 @@ def detect_class_imbalance(
         if ratio < threshold:
             results.append(
                 ImbalanceInfo(
-                    column=col,
-                    value_counts={str(k): int(v) for k, v in counts.items()},
+                    column=str(col),
+                    value_counts=dict(
+                        zip(_class_labels(counts.index), (int(v) for v in counts), strict=True)
+                    ),
                     minority_majority_ratio=round(ratio, 4),
                 )
             )
@@ -377,7 +694,7 @@ def detect_anomalies(
 
         flagged = [int(i) for i in np.flatnonzero(mask.to_numpy(dtype=bool, na_value=False))]
         if flagged:
-            anomalies.append(AnomalyInfo(column=col, row_indices=flagged, method=method))
+            anomalies.append(AnomalyInfo(column=str(col), row_indices=flagged, method=method))
 
     return anomalies
 
@@ -400,6 +717,10 @@ def analyze(
     statistics, anomaly detection and automatic class-imbalance detection.
     They are still listed in dtypes and checked for missing values.
 
+    Columns holding nested values (lists, objects, as read from JSON or Parquet)
+    are compared by content for duplicate detection and left out of class
+    imbalance; *target* cannot be one of them.
+
     Thresholds: a class is imbalanced when minority/majority count ratio is
     below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
     considers text/categorical columns with at most *max_categories* distinct
@@ -419,7 +740,7 @@ def analyze(
         raise ValueError(f"Target column not found in dataset: {target}")
     if target is not None and target in (ignore_cols or []):
         raise ValueError(f"Target column cannot be ignored: {target}")
-    ignored: dict[str, str] = {}
+    ignored: dict[Any, str] = {}  # column, as named in df -> reason
     unknown = [c for c in ignore_cols or [] if c not in df.columns]
     if unknown:
         raise ValueError(f"Columns to ignore not found in dataset: {', '.join(unknown)}")
@@ -433,6 +754,13 @@ def analyze(
         logger.info("Ignoring columns: %s", ignored)
 
     work = df.drop(columns=list(ignored))
+    # Nested values (lists, objects) are compared by content for duplicates, and
+    # are never classes: their columns are left out of class imbalance.
+    nested = detect_nested_columns(work)
+    if target in nested:
+        raise ValueError(f"Target column contains nested values (lists or objects): {target}")
+    if nested:
+        logger.info("Columns with nested values: %s", nested)
     dup_count, dup_pairs = detect_duplicates(work)
     # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -448,8 +776,11 @@ def analyze(
         duplicate_row_count=dup_count,
         duplicate_pairs=dup_pairs,
         class_imbalance=detect_class_imbalance(
-            work, target=target, threshold=imbalance_threshold, max_categories=max_categories
+            work.drop(columns=nested),
+            target=target,
+            threshold=imbalance_threshold,
+            max_categories=max_categories,
         ),
         anomalies=anomalies,
-        ignored_columns=ignored,
+        ignored_columns={str(c): reason for c, reason in ignored.items()},
     )

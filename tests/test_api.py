@@ -93,3 +93,42 @@ def test_failed_checks_clean_dataset():
 def test_failed_checks_unknown_name_raises():
     with pytest.raises(ValueError, match="nope"):
         inspect(pd.DataFrame({"x": [1, 2]})).failed_checks(["missing", "nope"])
+
+
+def test_failed_checks_max_missing_is_a_percentage_per_column():
+    # 1 missing value out of 20 rows: 5 %.
+    df = pd.DataFrame({"x": [None, *range(19)], "y": range(20)})
+    result = inspect(df)
+    assert result.failed_checks("missing") == ["missing"]
+    assert result.failed_checks("missing", max_missing=5) == []  # 5 % is not more than 5 %
+    assert result.failed_checks("missing", max_missing=4.9) == ["missing"]
+
+
+def test_failed_checks_max_missing_uses_exact_counts_not_rounded_percentages():
+    # 1 out of 3 rows is 33.333…%, reported as 33.33: it is more than 33.33 %.
+    result = inspect(pd.DataFrame({"x": [None, 1.0, 2.0]}))
+    assert result.missing[0].percentage == 33.33
+    assert result.failed_checks("missing", max_missing=33.33) == ["missing"]
+
+
+def test_failed_checks_max_duplicates_is_a_percentage_of_rows():
+    # 1 duplicate row out of 1000: 0.1 %.
+    df = pd.DataFrame({"x": [0, *range(999)]})
+    result = inspect(df)
+    assert result.duplicate_row_count == 1
+    assert result.failed_checks("duplicates") == ["duplicates"]
+    assert result.failed_checks("duplicates", max_duplicates=0.1) == []
+    assert result.failed_checks("duplicates", max_duplicates=0.05) == ["duplicates"]
+
+
+def test_failed_checks_thresholds_do_not_change_other_checks():
+    df = pd.DataFrame({"x": [1.0, 1.0, None, 2.0]})
+    assert inspect(df).failed_checks(max_missing=100, max_duplicates=100) == []
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"max_missing": -1}, {"max_duplicates": 101}, {"max_missing": float("nan")}]
+)
+def test_failed_checks_percentage_out_of_range_raises(kwargs):
+    with pytest.raises(ValueError, match="percentage"):
+        inspect(pd.DataFrame({"x": [1, 2]})).failed_checks(**kwargs)

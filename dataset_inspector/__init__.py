@@ -1,4 +1,4 @@
-"""Dataset Inspector – lightweight CSV dataset inspector for ML workflows.
+"""Dataset Inspector – lightweight dataset inspector (CSV, JSON, Parquet) for ML workflows.
 
 Quick start::
 
@@ -8,7 +8,7 @@ Quick start::
     result.print_report()
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from dataset_inspector.analyzer import (
     AnalysisResult,

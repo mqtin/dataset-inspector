@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/mqtin/dataset-inspector/blob/main/dataset_inspector/report.schema.json",
   "title": "dataset-inspector JSON report",
-  "description": "Report written by `dataset-inspector --json` and `AnalysisResult.to_json()`. Row numbers are 0-based data rows, header excluded. Non-finite numbers (NaN, inf) are written as null. A new key may be added in a minor release without changing schema_version; changing or removing an existing key bumps it.",
+  "description": "Report written by `dataset-inspector --json` and `AnalysisResult.to_json()`. Row numbers are 0-based data rows: CSV header excluded, blank JSON Lines lines skipped. Non-finite numbers (NaN, inf) are written as null. A new key, or a new value of a text field that lists its known values (an anomaly method, a reason to ignore a column), may be added in a minor release without changing schema_version; changing or removing an existing key bumps it.",
   "type": "object",
   "required": [
     "schema_version",
@@ -17,7 +17,7 @@
     "anomalies"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": { "const": 2 },
     "shape": {
       "description": "[rows, columns] of the input, ignored columns included.",
       "type": "array",
@@ -38,9 +38,9 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["name", "mean", "std", "min", "max", "median", "q25", "q75"],
+        "required": ["column", "mean", "std", "min", "max", "median", "q25", "q75"],
         "properties": {
-          "name": { "type": "string" },
+          "column": { "type": "string" },
           "mean": { "$ref": "#/$defs/number_or_null" },
           "std": { "$ref": "#/$defs/number_or_null" },
           "min": { "$ref": "#/$defs/number_or_null" },
@@ -66,9 +66,9 @@
     },
     "duplicate_row_count": { "type": "integer", "minimum": 0 },
     "ignored_columns": {
-      "description": "Column -> reason it was excluded from duplicates, statistics, anomalies and class imbalance: 'user' (--ignore-cols) or 'id-like' (detected identifier).",
+      "description": "Column -> reason it was excluded from duplicates, statistics, anomalies and class imbalance: 'user' (--ignore-cols) or 'id-like' (detected identifier). New reasons can be added in a minor release: handle the ones you don't know.",
       "type": "object",
-      "additionalProperties": { "enum": ["user", "id-like"] }
+      "additionalProperties": { "type": "string" }
     },
     "duplicate_pairs": {
       "description": "[first occurrence, duplicate] row pairs, one per duplicate row.",
@@ -92,7 +92,7 @@
         "properties": {
           "column": { "type": "string" },
           "value_counts": {
-            "description": "Class (as a string) -> count, most frequent first.",
+            "description": "Class (as a string) -> count, most frequent first. Classes of different types with the same text (1 and \"1\") get their type name: \"1 (int)\", \"1 (str)\".",
             "type": "object",
             "additionalProperties": { "type": "integer", "minimum": 1 }
           },
@@ -113,7 +113,10 @@
             "items": { "type": "integer", "minimum": 0 },
             "minItems": 1
           },
-          "method": { "enum": ["iqr", "zscore"] },
+          "method": {
+            "description": "Detection method: 'iqr' or 'zscore'. New methods can be added in a minor release: handle the ones you don't know.",
+            "type": "string"
+          },
           "count": { "type": "integer", "minimum": 1 }
         }
       }

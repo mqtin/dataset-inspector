@@ -13,10 +13,12 @@
 
 
 
-A lightweight CLI tool to quickly analyze CSV datasets and detect common issues before training ML models.
+A lightweight CLI tool to quickly analyze datasets (CSV, JSON, JSON Lines, Parquet) and detect
+common issues before training ML models.
 
 ## Features
 
+- **Input formats** – CSV, JSON, JSON Lines and Parquet, chosen from the file extension
 - **Basic statistics** – mean, std, min, max, median, quartiles for every numeric column
 - **Missing values** – per-column count and percentage
 - **Duplicate rows** – exact duplicate detection
@@ -31,6 +33,7 @@ A lightweight CLI tool to quickly analyze CSV datasets and detect common issues 
 
 ```bash
 pip install dataset-inspector
+pip install 'dataset-inspector[parquet]'  # to read Parquet files (installs pyarrow)
 ```
 
 ## Quick start
@@ -48,6 +51,11 @@ python -m dataset_inspector --input data.csv --anomaly-method zscore --json repo
 # Read a ';'-separated or latin-1 file (default: ',' and utf-8)
 python -m dataset_inspector --input data.csv --sep ';' --encoding latin-1
 python -m dataset_inspector --input data.tsv --sep '\t'
+
+# JSON, JSON Lines and Parquet files (format chosen from the extension)
+python -m dataset_inspector --input data.jsonl.gz
+python -m dataset_inspector --input data.parquet
+python -m dataset_inspector --input export.txt --format jsonl  # when the extension does not tell
 
 # Exclude columns from the checks (identifier columns are excluded automatically)
 python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
@@ -68,6 +76,26 @@ If the file comes out as a single column whose header contains `;`, a tab or `|`
 on stderr suggests the right `--sep`. The report is coloured on a terminal only, never when
 the [`NO_COLOR`](https://no-color.org) environment variable is set.
 
+## Input formats
+
+The format comes from the file extension; `--format` (or `format=` in Python) sets it when the
+extension does not tell.
+
+| Format | Extensions | Notes |
+|---|---|---|
+| `csv` | any other extension | `--sep` and `--encoding` apply; `.gz`, `.bz2`, `.zip`, `.xz`, `.zst` are decompressed |
+| `json` | `.json` | An array of objects, one per row: `[{"age": 25, "label": "a"}, ...]` |
+| `jsonl` | `.jsonl`, `.ndjson` | One object per line; blank lines are skipped |
+| `parquet` | `.parquet`, `.pq` | Needs pyarrow: `pip install 'dataset-inspector[parquet]'`. Column types are kept |
+
+JSON and JSON Lines files can be compressed (`data.jsonl.gz`, `.bz2`, `.xz`) and read with
+`--encoding`. A key missing from an object is a missing value. Text is kept as text, as in a CSV
+file: dates are not parsed.
+
+Nested values (lists and objects in JSON, list and struct columns in Parquet) are compared by
+content to find duplicate rows, and their columns are left out of the class-imbalance check:
+they cannot be `--target`.
+
 ## Use in CI
 
 By default the exit code does not depend on what the report finds. Pass `--fail-on` to make the
@@ -82,11 +110,23 @@ dataset-inspector --input data.csv --target label --fail-on all --json report.js
 or `all`. The report is still printed and the JSON file still written; the failed checks are
 listed on stderr.
 
+By default any missing value or duplicate row fails its check. Real datasets often have a few:
+set how many are tolerated, as a percentage, with `--max-missing` (per column) and
+`--max-duplicates` (of the rows):
+
+```bash
+# Fail when a column has more than 5% missing values, or more than 0.1% of rows are duplicates
+dataset-inspector --input data.csv --fail-on missing,duplicates --max-missing 5% --max-duplicates 0.1%
+```
+
+The `%` sign is optional (`--max-missing 5` is the same). A threshold whose check is not in
+`--fail-on` is an invalid argument (exit code 2).
+
 | Exit code | Meaning |
 |---|---|
 | `0` | Success: no issue found by the checks given to `--fail-on` (or no `--fail-on`) |
 | `1` | Error: the file could not be read, an option value is invalid (unknown column, threshold out of range), or the `--json` file could not be written |
-| `2` | Invalid command-line arguments (including an unknown `--fail-on` check) |
+| `2` | Invalid command-line arguments (including an unknown `--fail-on` check, or `--max-missing` / `--max-duplicates` without their check) |
 | `3` | At least one check given to `--fail-on` found an issue |
 
 `anomalies` flags statistical outliers, which most real datasets have: tune `--iqr-factor` or
@@ -113,15 +153,17 @@ result.to_json("report.json")  # strict JSON, also returned as a string
 # Same checks as --fail-on: which of them found an issue ([] means clean)
 result.failed_checks()  # ['missing', 'duplicates']
 result.failed_checks(["imbalance", "anomalies"])  # ['anomalies']
+result.failed_checks(max_missing=5, max_duplicates=0.1)  # same as --max-missing / --max-duplicates
 ```
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
 `ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
-`z_threshold`, plus `sep` and `encoding` to read a file (ignored for a DataFrame). A file that
-looks read with the wrong separator emits a `UserWarning`.
+`z_threshold`, plus `format`, `sep` and `encoding` to read a file (ignored for a DataFrame).
+A CSV file that looks read with the wrong separator emits a `UserWarning`.
 
 Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
-row `0` is the first line after the header (line 2 of a CSV file).
+row `0` is the first line after the header (line 2 of a CSV file), the first element of a JSON
+array, the first non-blank line of a JSON Lines file, the first row of a Parquet file.
 
 ## JSON report
 
@@ -137,8 +179,11 @@ schema = json.loads(
 )
 ```
 
-Its first key, `schema_version` (currently `1`), changes only when an existing key is changed
-or removed. New keys can appear in a minor release, so ignore the keys you don't know.
+Its first key, `schema_version` (currently `2`), changes only when an existing key is changed
+or removed. New keys can appear in a minor release, so ignore the keys you don't know. So can
+new values of the fields that name a choice: an anomaly `method` other than `iqr` and `zscore`,
+an `ignored_columns` reason other than `user` and `id-like`. The schema accepts any text there:
+handle the values you don't know.
 `NaN` and infinite values are written as `null`. `dtypes` values are pandas dtype names, which
 depend on the installed pandas version.
 
@@ -147,8 +192,10 @@ depend on the installed pandas version.
 From 1.0, the project follows [Semantic Versioning](https://semver.org/). A breaking change
 to any of the following requires a new major version:
 
-- the command-line options, the `--fail-on` check names and the exit codes;
-- the JSON report keys and their types (see above);
+- the command-line options, the `--fail-on` check names and the exit codes (a check added in
+  a minor release is part of `--fail-on all`: list the checks to keep a pipeline unchanged);
+- the JSON report keys and their types (see above: new keys and new values of `method` and
+  of the `ignored_columns` reasons can appear in a minor release);
 - the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
   `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `__version__`): their
   parameters, fields and methods;

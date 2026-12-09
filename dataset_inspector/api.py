@@ -15,7 +15,7 @@ from dataset_inspector.analyzer import (
     DEFAULT_Z_THRESHOLD,
     AnalysisResult,
     analyze,
-    load_csv,
+    load_dataset,
 )
 
 
@@ -32,11 +32,12 @@ def inspect(
     z_threshold: float = DEFAULT_Z_THRESHOLD,
     sep: str = DEFAULT_SEP,
     encoding: str = DEFAULT_ENCODING,
+    format: str | None = None,
 ) -> AnalysisResult:
     """Inspect a dataset and return an :class:`AnalysisResult`.
 
-    *data* is a pandas DataFrame or the path to a CSV file.  The options are the
-    same as the command-line ones::
+    *data* is a pandas DataFrame or the path to a CSV, JSON, JSON Lines or Parquet
+    file.  The options are the same as the command-line ones::
 
         >>> from dataset_inspector import inspect
         >>> result = inspect("data.csv", target="label")
@@ -44,19 +45,32 @@ def inspect(
         >>> result.duplicate_pairs          # [(first_row, duplicate_row), ...]
         >>> result.to_json("report.json")   # strict JSON, also returned as a string
 
-    *sep* and *encoding* are used to read *data* when it is a path, and ignored
-    for a DataFrame.  A ``UserWarning`` is emitted when the file comes out as a
-    single column whose header contains another separator (``a;b;label``).
+    *format*, *sep* and *encoding* are used to read *data* when it is a path, and
+    ignored for a DataFrame.  *format* is ``"csv"``, ``"json"`` (an array of
+    objects, one per row), ``"jsonl"`` (one object per line) or ``"parquet"``
+    (needs pyarrow); ``None`` picks it from the file extension (``.json``,
+    ``.jsonl``/``.ndjson``, ``.parquet``/``.pq``, optionally followed by ``.gz``,
+    ``.bz2`` or ``.xz``), and any other extension is read as CSV.  *sep* is
+    used for CSV only, *encoding* for every format but Parquet.  A
+    ``UserWarning`` is emitted when a CSV file comes out as a single column whose
+    header contains another separator (``a;b;label``).
 
-    Row numbers in the result are 0-based positions, header excluded.
+    Row numbers in the result are 0-based positions among the data rows: for a
+    CSV file the header is excluded, and for JSON Lines blank lines are skipped.
 
     Raises:
         ValueError: unknown *target* or *ignore_cols* column, invalid threshold,
-            or unknown *anomaly_method*.
+            unknown *anomaly_method* or *format*, *target* column with nested
+            values, or a JSON file that is not made of one object per row.
         FileNotFoundError: *data* is a path that does not exist.
         UnicodeDecodeError: the file is not valid *encoding*.
+        ImportError: a Parquet file, and pyarrow is not installed.
     """
-    df = data if isinstance(data, pd.DataFrame) else load_csv(data, sep=sep, encoding=encoding)
+    df = (
+        data
+        if isinstance(data, pd.DataFrame)
+        else load_dataset(data, format=format, sep=sep, encoding=encoding)
+    )
     return analyze(
         df,
         target=target,
