@@ -16,7 +16,7 @@ dependencies = [
   "numpy>=1.23.2",  # first release with Python 3.11 wheels
 ]
 authors = [
-  { name = "Quentin" }
+  { name = "Quentin Petit" }
 ]
 keywords = ["machine-learning", "data-quality", "csv", "json", "parquet", "cli", "data-validation"]
 classifiers = [
