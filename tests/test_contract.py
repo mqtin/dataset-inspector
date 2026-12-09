@@ -210,6 +210,15 @@ def test_json_report_matches_schema_with_non_text_column_names():
     assert report["class_imbalance"][0]["column"] == "1"
 
 
+def test_schema_accepts_new_values_of_choice_fields():
+    # A minor release can add an anomaly method or a reason to ignore a column: a report
+    # using one must still validate against an older copy of the schema.
+    report = json.loads(inspect(pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0, 100.0]})).to_json())
+    report["anomalies"][0]["method"] = "mad"
+    report["ignored_columns"] = {"x": "constant"}
+    jsonschema.validate(report, _schema(), cls=jsonschema.Draft202012Validator)
+
+
 def test_json_report_golden(sample_csv):
     """The JSON report of examples/sample.csv, key order included."""
     actual = json.loads(inspect(sample_csv).to_json())

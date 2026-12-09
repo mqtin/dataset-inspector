@@ -138,7 +138,10 @@ schema = json.loads(
 ```
 
 Its first key, `schema_version` (currently `2`), changes only when an existing key is changed
-or removed. New keys can appear in a minor release, so ignore the keys you don't know.
+or removed. New keys can appear in a minor release, so ignore the keys you don't know. So can
+new values of the fields that name a choice: an anomaly `method` other than `iqr` and `zscore`,
+an `ignored_columns` reason other than `user` and `id-like`. The schema accepts any text there:
+handle the values you don't know.
 `NaN` and infinite values are written as `null`. `dtypes` values are pandas dtype names, which
 depend on the installed pandas version.
 
@@ -147,8 +150,10 @@ depend on the installed pandas version.
 From 1.0, the project follows [Semantic Versioning](https://semver.org/). A breaking change
 to any of the following requires a new major version:
 
-- the command-line options, the `--fail-on` check names and the exit codes;
-- the JSON report keys and their types (see above);
+- the command-line options, the `--fail-on` check names and the exit codes (a check added in
+  a minor release is part of `--fail-on all`: list the checks to keep a pipeline unchanged);
+- the JSON report keys and their types (see above: new keys and new values of `method` and
+  of the `ignored_columns` reasons can appear in a minor release);
 - the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
   `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `__version__`): their
   parameters, fields and methods;

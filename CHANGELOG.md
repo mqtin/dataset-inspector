@@ -13,6 +13,11 @@ uses [Semantic Versioning](https://semver.org/).
   Migration: `stats.name` → `stats.column`, `report["basic_stats"][i]["name"]` →
   `report["basic_stats"][i]["column"]`.
 
+- JSON Schema: `anomalies[].method` and the `ignored_columns` values accept any text instead
+  of a closed list (`iqr`/`zscore`, `user`/`id-like`), so that a value added in a minor release
+  does not fail the validation of a report against an older copy of the schema. The README
+  says which values can be added, and that `--fail-on all` includes checks added later.
+
 ### Fixed
 - `inspect(df)` with column names that are not text (`pd.DataFrame(array)` has columns `0`,
   `1`, …) put them unchanged in `ColumnStats.name`, `MissingInfo.column`,
