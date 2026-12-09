@@ -10,6 +10,7 @@ from dataset_inspector.analyzer import (
     detect_duplicates,
     detect_id_columns,
     detect_missing,
+    unique_column_names,
 )
 
 
@@ -271,3 +272,44 @@ def test_z_threshold_is_configurable():
 def test_invalid_thresholds_raise(df, kwargs):
     with pytest.raises(ValueError):
         analyze(df, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "columns, expected",
+    [
+        (["a", "b"], ["a", "b"]),
+        (["a", "a", "a"], ["a", "a.1", "a.2"]),
+        (["a", "a", "a.1"], ["a", "a.2", "a.1"]),  # a.1 is taken: skipped
+        ([1, "1"], [1, "1.1"]),  # same text: the first keeps its name, not text
+    ],
+)
+def test_unique_column_names(columns, expected):
+    names, renames = unique_column_names(columns)
+    assert names == expected
+    pairs = zip(columns, expected, strict=True)
+    assert renames == [(str(old), new) for old, new in pairs if old != new]
+
+
+def test_analyze_repeated_column_names():
+    data = pd.DataFrame(
+        {0: ["x", "x", "x", "y", "y"], 1: ["x"] * 4 + ["y"], 2: [1, 1, 1, 2, 2]}
+    ).set_axis(["a", "a", "c"], axis="columns")
+    with pytest.warns(UserWarning, match="'a' -> 'a.1'"):
+        result = analyze(data, target="a", ignore_cols=["c"])
+    assert list(result.dtypes) == ["a", "a.1", "c"]
+    assert result.ignored_columns == {"c": "user"}
+    assert result.duplicate_pairs == [(0, 1), (0, 2)]
+    # target names the first "a" (x: 3, y: 2, balanced), not "a.1" (x: 4, y: 1)
+    assert result.class_imbalance == []
+
+
+def test_analyze_column_names_with_same_text():
+    data = pd.DataFrame([[1, 2], [3, 4]], columns=[1, "1"])
+    with pytest.warns(UserWarning, match="'1' -> '1.1'"):
+        result = analyze(data)
+    assert list(result.dtypes) == ["1", "1.1"]  # neither dtype is lost
+
+
+def test_analyze_unique_column_names_do_not_warn(df, recwarn):
+    analyze(df)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]

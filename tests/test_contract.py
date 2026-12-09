@@ -233,6 +233,46 @@ def test_json_report_matches_schema_with_non_text_column_names():
     assert report["class_imbalance"][0]["column"] == "1"
 
 
+def test_json_report_matches_schema_with_repeated_column_names():
+    # Repeated names would lose dtypes keys; 1 and "1" are repeated once written as text.
+    data = pd.DataFrame([[1, 2, "x", 3], [1, 2, "y", 4]], columns=["a", "a", 1, "1"])
+    with pytest.warns(UserWarning):
+        report = json.loads(inspect(data).to_json())
+    jsonschema.validate(report, _schema(), cls=jsonschema.Draft202012Validator)
+    assert list(report["dtypes"]) == ["a", "a.1", "1", "1.1"]
+
+
+# The exception types are part of the contract (README, "Stability"); messages are not.
+@pytest.mark.parametrize(
+    "call, exc",
+    [
+        (lambda p: inspect(pd.DataFrame({"a": [1]}), target="b"), ValueError),
+        (lambda p: inspect(pd.DataFrame({"a": [1]}), ignore_cols=["b"]), ValueError),
+        (lambda p: inspect(pd.DataFrame({"a": [1]}), iqr_factor=0), ValueError),
+        (lambda p: inspect(pd.DataFrame({"a": [1]}), anomaly_method="x"), ValueError),
+        (lambda p: inspect(p / "d.csv", format="x"), ValueError),
+        (lambda p: inspect(p / "missing.csv"), FileNotFoundError),
+        (lambda p: inspect(p), OSError),  # a directory
+        (lambda p: inspect(_write(p / "d.csv", b"")), ValueError),
+        (lambda p: inspect(_write(p / "d.csv", b'a\n"x\n')), ValueError),
+        (lambda p: inspect(_write(p / "d.csv", b"a\n\xe9\n")), UnicodeDecodeError),
+        (lambda p: inspect(_write(p / "d.json", b"{")), ValueError),
+        (lambda p: inspect(_write(p / "d.json", b"[1]")), ValueError),
+        (lambda p: inspect(_write(p / "d.csv.xz", b"x")), ValueError),
+        (lambda p: inspect(pd.DataFrame({"a": [1]})).failed_checks("x"), ValueError),
+        (lambda p: inspect(pd.DataFrame({"a": [1]})).to_json(p / "no" / "r.json"), OSError),
+    ],
+)
+def test_exception_types(tmp_path, call, exc):
+    with pytest.raises(exc):
+        call(tmp_path)
+
+
+def _write(path: Path, content: bytes) -> Path:
+    path.write_bytes(content)
+    return path
+
+
 def test_schema_accepts_new_values_of_choice_fields():
     # A minor release can add an anomaly method or a reason to ignore a column: a report
     # using one must still validate against an older copy of the schema.

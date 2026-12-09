@@ -110,7 +110,11 @@ class AnalysisResult:
         print_report(self, file=file)
 
     def to_json(self, path: str | os.PathLike[str] | None = None) -> str:
-        """Return the report as a strict JSON string, also writing it to *path* if given."""
+        """Return the report as a strict JSON string, also writing it to *path* if given.
+
+        Raises:
+            OSError: *path* cannot be written.
+        """
         from dataset_inspector.report import export_json, to_json
 
         if path is not None:
@@ -309,6 +313,16 @@ def _read_jsonl(path: str | os.PathLike[str], encoding: str) -> pd.DataFrame:
     return _records_to_frame(records, lambda i: f"line {line_numbers[i]}")
 
 
+def _parquet_has_repeated_names(path: str | os.PathLike[str]) -> bool:
+    try:
+        import pyarrow.parquet as pq
+
+        names = pq.read_schema(path).names
+    except Exception:  # not a Parquet file: the caller reports its own error
+        return False
+    return len(set(names)) < len(names)
+
+
 def _read_parquet(path: str | os.PathLike[str]) -> pd.DataFrame:
     try:
         return pd.read_parquet(path)
@@ -316,6 +330,18 @@ def _read_parquet(path: str | os.PathLike[str]) -> pd.DataFrame:
         raise ImportError(
             "reading Parquet files needs pyarrow: pip install 'dataset-inspector[parquet]'"
         ) from exc
+    except ValueError:  # pyarrow.ArrowInvalid
+        # pd.read_parquet() reads through pyarrow datasets, which refuse repeated
+        # column names, and so does to_pandas() with pyarrow 12: convert with
+        # positional names, then put the real ones back (analyze() renames them).
+        if not _parquet_has_repeated_names(path):
+            raise
+        import pyarrow.parquet as pq
+
+        table = pq.ParquetFile(path).read()
+        positional = table.rename_columns([str(i) for i in range(table.num_columns)])
+        frame: pd.DataFrame = positional.to_pandas(ignore_metadata=True)
+        return frame.set_axis(table.column_names, axis="columns")
 
 
 def load_dataset(
@@ -332,22 +358,34 @@ def load_dataset(
     file looks read with the wrong separator.
 
     Raises:
-        ValueError: unknown *format*, or a JSON file that is not an array of
-            objects / a JSON Lines file with a line that is not an object.
+        ValueError: unknown *format*, or a file whose content cannot be read: not
+            valid CSV, JSON or Parquet, not an array of objects (JSON) or a line
+            that is not an object (JSON Lines), damaged compressed file.
+            ``UnicodeDecodeError`` (a ``ValueError``) when it is not *encoding*.
+        OSError: the file cannot be opened (``FileNotFoundError`` when it does not
+            exist); some damaged ``.gz`` and ``.bz2`` files raise it too.
         ImportError: Parquet file without pyarrow installed.
     """
     fmt = detect_format(path) if format is None else format
     if fmt not in FORMATS:
         raise ValueError(f"Unknown format: {fmt!r} (choose from {', '.join(FORMATS)})")
     logger.info("Loading %s from %s", FORMAT_NAMES[fmt], path)
-    if fmt == "csv":
-        df = pd.read_csv(path, sep=sep, encoding=encoding)
-    elif fmt == "json":
-        df = _read_json(path, encoding)
-    elif fmt == "jsonl":
-        df = _read_jsonl(path, encoding)
-    else:
-        df = _read_parquet(path)
+    try:
+        if fmt == "csv":
+            df = pd.read_csv(path, sep=sep, encoding=encoding)
+        elif fmt == "json":
+            df = _read_json(path, encoding)
+        elif fmt == "jsonl":
+            df = _read_jsonl(path, encoding)
+        else:
+            df = _read_parquet(path)
+    except (ValueError, OSError, ImportError, MemoryError):
+        raise
+    except Exception as exc:
+        # Readers raise their own types on a damaged file (lzma.LZMAError,
+        # zipfile.BadZipFile, tarfile.ReadError, EOFError…): the documented
+        # contract is ValueError for a file whose content cannot be read.
+        raise ValueError(f"damaged or unreadable file ({type(exc).__name__}: {exc})") from exc
     logger.info("Loaded %d rows x %d columns", *df.shape)
     hint = separator_hint(df, sep) if fmt == "csv" else None
     if hint:
@@ -362,6 +400,34 @@ DEFAULT_IQR_FACTOR = 1.5
 DEFAULT_Z_THRESHOLD = 3.0
 
 _ID_EXACT_NAMES = {"id", "uuid", "guid", "index", "key"}
+
+
+def unique_column_names(columns: Iterable[Any]) -> tuple[list[Any], list[tuple[str, str]]]:
+    """Return *columns* with repeated names made unique, and the (old, new) renames.
+
+    Names are compared as text, as they are reported: ``1`` and ``"1"`` are
+    repeated.  The first column keeps its name; the next ones are renamed like
+    pandas renames a repeated CSV header, ``a``, ``a.1``, ``a.2``, skipping the
+    names already taken.
+    """
+    names = list(columns)
+    texts = [str(c) for c in names]
+    if len(set(texts)) == len(texts):
+        return names, []
+    taken = set(texts)
+    seen: set[str] = set()
+    renames: list[tuple[str, str]] = []
+    for i, text in enumerate(texts):
+        if text not in seen:
+            seen.add(text)
+            continue
+        n = 1
+        while f"{text}.{n}" in taken:
+            n += 1
+        names[i] = f"{text}.{n}"
+        taken.add(names[i])
+        renames.append((text, names[i]))
+    return names, renames
 
 
 def _looks_like_id_name(name: object) -> bool:
@@ -726,6 +792,10 @@ def analyze(
     considers text/categorical columns with at most *max_categories* distinct
     values; IQR outliers fall outside ``[Q1 - k*IQR, Q3 + k*IQR]`` with
     k = *iqr_factor*; z-score outliers have ``|z| > z_threshold``.
+
+    Repeated column names (same text) are made unique as pandas does for a CSV
+    header (``a``, ``a.1``…, see :func:`unique_column_names`), with a
+    ``UserWarning``: *target* and *ignore_cols* name the first such column.
     """
     if not 0 < imbalance_threshold <= 1:
         raise ValueError(f"imbalance_threshold must be in (0, 1], got {imbalance_threshold}")
@@ -736,6 +806,15 @@ def analyze(
     if z_threshold <= 0:
         raise ValueError(f"z_threshold must be > 0, got {z_threshold}")
     logger.info("Starting analysis …")
+    names, renames = unique_column_names(df.columns)
+    if renames:
+        warnings.warn(
+            "repeated column names, renamed as in a CSV header: "
+            + ", ".join(f"{old!r} -> {new!r}" for old, new in renames),
+            UserWarning,
+            stacklevel=3,  # caller of inspect()
+        )
+        df = df.set_axis(names, axis="columns")
     if target is not None and target not in df.columns:
         raise ValueError(f"Target column not found in dataset: {target}")
     if target is not None and target in (ignore_cols or []):

@@ -12,6 +12,25 @@ uses [Semantic Versioning](https://semver.org/).
   (apache/arrow#36069, fixed in pyarrow 12.0.0): the test suite, which writes Parquet files,
   did every few runs. Reading Parquet files, which is all dataset-inspector does, was not seen
   to crash. See "Parquet and pyarrow" in the README.
+- The exception types raised by `inspect()` and the `AnalysisResult` methods are part of the
+  contract covered by semantic versioning: `ValueError` for an invalid option or a file whose
+  content cannot be read, `OSError` for a file that cannot be opened or written, `ImportError`
+  for a missing optional dependency, `UserWarning` for warnings. Their messages are not. See
+  "Stability" in the README.
+- Package metadata: the MIT license is declared (`license = "MIT"`, so building from source
+  needs setuptools 77 or later), and the classifiers add `Environment :: Console` and
+  `Typing :: Typed` (the package ships `py.typed`) and move to
+  `Development Status :: 5 - Production/Stable`.
+
+### Fixed
+- `inspect(df)` with repeated column names (`pd.DataFrame(..., columns=["a", "a"])`) crashed
+  with `ValueError: The truth value of a Series is ambiguous` or a `TypeError`, and a Parquet
+  file with repeated column names could not be read. They are now renamed as pandas renames a
+  repeated CSV header (`a`, `a.1`, `a.2`…), with a warning, so the report is the same as for a
+  CSV file. Column names with the same text (`1` and `"1"`) are renamed too: one of them was
+  missing from `dtypes`.
+- A damaged `.xz` or `.zip` file raised `lzma.LZMAError` or `zipfile.BadZipFile` from
+  `inspect()`; it now raises `ValueError`, like the other files whose content cannot be read.
 
 ## [0.3.0] - 2026-12-09
 

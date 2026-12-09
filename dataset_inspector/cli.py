@@ -32,6 +32,12 @@ EXIT_ERROR = 1  # the input could not be read, an option value is invalid or the
 EXIT_ISSUES = 3  # the analysis found issues selected with --fail-on
 
 
+def _print_warnings(caught: list[warnings.WarningMessage]) -> None:
+    for w in caught:
+        if issubclass(w.category, UserWarning):
+            print(f"Warning: {w.message}", file=sys.stderr)
+
+
 def _parse_sep(value: str) -> str:
     """Parse --sep: one character; ``\\t`` and ``tab`` stand for a tab."""
     if value in ("\\t", "tab"):
@@ -278,26 +284,27 @@ def main(argv: list[str] | None = None) -> None:
         logger.debug("Failed to load %s", name, exc_info=True)
         print(f"Error: could not read {name} – {exc}", file=sys.stderr)
         sys.exit(EXIT_ERROR)
-    for w in caught:
-        if issubclass(w.category, UserWarning):
-            print(f"Warning: {w.message}", file=sys.stderr)
+    _print_warnings(caught)
 
     ignore_cols = [c.strip() for c in args.ignore_cols.split(",") if c.strip()]
     try:
-        result = analyze(
-            df,
-            target=args.target,
-            anomaly_method=args.anomaly_method,
-            ignore_cols=ignore_cols,
-            auto_ignore_ids=not args.keep_id_cols,
-            imbalance_threshold=args.imbalance_threshold,
-            max_categories=args.max_categories,
-            iqr_factor=args.iqr_factor,
-            z_threshold=args.z_threshold,
-        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            result = analyze(
+                df,
+                target=args.target,
+                anomaly_method=args.anomaly_method,
+                ignore_cols=ignore_cols,
+                auto_ignore_ids=not args.keep_id_cols,
+                imbalance_threshold=args.imbalance_threshold,
+                max_categories=args.max_categories,
+                iqr_factor=args.iqr_factor,
+                z_threshold=args.z_threshold,
+            )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(EXIT_ERROR)
+    _print_warnings(caught)
 
     print_report(result)
 
