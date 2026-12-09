@@ -6,6 +6,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+Reads JSON, JSON Lines and Parquet files, and lets `--fail-on` tolerate a share of missing values
+and duplicate rows. This release has breaking changes: it requires **Python 3.11**,
+`ColumnStats.name` is renamed `ColumnStats.column`, and the JSON report moves to
+`schema_version` 2. See **Changed**.
+
 ### Added
 - JSON, JSON Lines and Parquet input, chosen from the file extension (`.json`, `.jsonl`,
   `.ndjson`, `.parquet`, `.pq`, optionally followed by `.gz`, `.bz2` or `.xz` for JSON).
@@ -43,7 +50,6 @@ uses [Semantic Versioning](https://semver.org/).
 - With pandas older than 3.1, texts that differ only after a NUL character (`"a\x00b"` and
   `"a\x00c"`) were taken to be equal: rows were reported as duplicates when they were not, and
   an identifier column holding such texts was not recognised as one.
-- `detect_duplicates()` failed on a DataFrame with repeated column names.
 - `inspect(df)` with column names that are not text (`pd.DataFrame(array)` has columns `0`,
   `1`, …) put them unchanged in `ColumnStats.name`, `MissingInfo.column`,
   `AnomalyInfo.column`, `ImbalanceInfo.column` and the `ignored_columns` keys, and the JSON
@@ -146,7 +152,8 @@ breaking changes for Python users and JSON consumers: see **Changed** and **Remo
   (first occurrence, duplicate) pairs, class imbalance, IQR / z-score anomaly detection,
   terminal report and JSON export.
 
-[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.2.0...dev
+[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.3.0...dev
+[0.3.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.1.0
 [0.0.2]: https://pypi.org/project/dataset-inspector/0.0.2/
