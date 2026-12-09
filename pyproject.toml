@@ -49,10 +49,12 @@ include = ["dataset_inspector*"]
 dataset_inspector = ["py.typed", "report.schema.json"]
 
 [project.optional-dependencies]
-# Lower bound tested in CI with the lowest pandas and numpy (job "test (lowest deps, 3.10)").
-parquet = ["pyarrow>=10.0.1"]  # first release with Python 3.11 wheels
+# Lower bound tested in CI with the lowest pandas and numpy (job "test (lowest deps, 3.11)").
+# pyarrow 10 and 11 can crash with a segmentation fault when Python exits after writing a
+# Parquet file (apache/arrow#36069, fixed in 12.0.0): see "Parquet and pyarrow" in README.md.
+parquet = ["pyarrow>=12"]
 dev = [
-  "pyarrow>=10.0.1",
+  "pyarrow>=12",
   "pytest>=7",
   "ruff>=0.6",
   "mypy>=1.10",
