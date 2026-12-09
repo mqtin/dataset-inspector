@@ -72,6 +72,16 @@ class ImbalanceInfo:
     minority_majority_ratio: float  # rounded to 4 decimals
 
 
+def _check_percentage(name: str, value: float) -> None:
+    if not 0 <= value <= 100:
+        raise ValueError(f"{name} must be a percentage in [0, 100], got {value}")
+
+
+def _above(count: int, total: int, max_percentage: float) -> bool:
+    """Tell whether *count* is more than *max_percentage* % of *total*."""
+    return count * 100 > max_percentage * total
+
+
 @dataclass
 class AnalysisResult:
     """Aggregated result of a full dataset analysis."""
@@ -102,7 +112,13 @@ class AnalysisResult:
             export_json(self, path)
         return to_json(self)
 
-    def failed_checks(self, checks: str | Iterable[str] = CHECKS) -> list[str]:
+    def failed_checks(
+        self,
+        checks: str | Iterable[str] = CHECKS,
+        *,
+        max_missing: float = 0.0,
+        max_duplicates: float = 0.0,
+    ) -> list[str]:
         """Return the checks among *checks* that found an issue.
 
         *checks* is one name or several among ``"missing"``, ``"duplicates"``,
@@ -112,8 +128,15 @@ class AnalysisResult:
             >>> result.failed_checks(["missing", "duplicates"])
             ['duplicates']
 
+        *max_missing* and *max_duplicates* are the percentages of issues tolerated,
+        from 0 (the default: any issue fails) to 100.  ``"missing"`` fails when a
+        column has more than *max_missing* % of missing values, ``"duplicates"``
+        when more than *max_duplicates* % of the rows are duplicates::
+
+            >>> result.failed_checks(max_missing=5, max_duplicates=0.1)
+
         Raises:
-            ValueError: unknown check name.
+            ValueError: unknown check name, or a percentage outside [0, 100].
         """
         names = {checks} if isinstance(checks, str) else set(checks)
         unknown = sorted(names.difference(CHECKS))
@@ -121,13 +144,20 @@ class AnalysisResult:
             raise ValueError(
                 f"Unknown check(s): {', '.join(unknown)} (choose from {', '.join(CHECKS)})"
             )
+        _check_percentage("max_missing", max_missing)
+        _check_percentage("max_duplicates", max_duplicates)
         found = {
-            "missing": bool(self.missing),
-            "duplicates": self.duplicate_row_count > 0,
+            "missing": bool(self._missing_above(max_missing)),
+            "duplicates": _above(self.duplicate_row_count, self.shape[0], max_duplicates),
             "imbalance": bool(self.class_imbalance),
             "anomalies": bool(self.anomalies),
         }
         return [c for c in CHECKS if c in names and found[c]]
+
+    def _missing_above(self, max_missing: float) -> list[MissingInfo]:
+        """Columns with more than *max_missing* % of missing values (exact counts, not
+        the rounded ``MissingInfo.percentage``)."""
+        return [m for m in self.missing if _above(m.count, self.shape[0], max_missing)]
 
     # ----- serialisation helpers ----- #
     def to_dict(self) -> dict[str, Any]:

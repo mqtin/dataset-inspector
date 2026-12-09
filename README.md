@@ -82,11 +82,23 @@ dataset-inspector --input data.csv --target label --fail-on all --json report.js
 or `all`. The report is still printed and the JSON file still written; the failed checks are
 listed on stderr.
 
+By default any missing value or duplicate row fails its check. Real datasets often have a few:
+set how many are tolerated, as a percentage, with `--max-missing` (per column) and
+`--max-duplicates` (of the rows):
+
+```bash
+# Fail when a column has more than 5% missing values, or more than 0.1% of rows are duplicates
+dataset-inspector --input data.csv --fail-on missing,duplicates --max-missing 5% --max-duplicates 0.1%
+```
+
+The `%` sign is optional (`--max-missing 5` is the same). A threshold whose check is not in
+`--fail-on` is an invalid argument (exit code 2).
+
 | Exit code | Meaning |
 |---|---|
 | `0` | Success: no issue found by the checks given to `--fail-on` (or no `--fail-on`) |
 | `1` | Error: the file could not be read, an option value is invalid (unknown column, threshold out of range), or the `--json` file could not be written |
-| `2` | Invalid command-line arguments (including an unknown `--fail-on` check) |
+| `2` | Invalid command-line arguments (including an unknown `--fail-on` check, or `--max-missing` / `--max-duplicates` without their check) |
 | `3` | At least one check given to `--fail-on` found an issue |
 
 `anomalies` flags statistical outliers, which most real datasets have: tune `--iqr-factor` or
@@ -113,6 +125,7 @@ result.to_json("report.json")  # strict JSON, also returned as a string
 # Same checks as --fail-on: which of them found an issue ([] means clean)
 result.failed_checks()  # ['missing', 'duplicates']
 result.failed_checks(["imbalance", "anomalies"])  # ['anomalies']
+result.failed_checks(max_missing=5, max_duplicates=0.1)  # same as --max-missing / --max-duplicates
 ```
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,

@@ -53,18 +53,50 @@ def _parse_fail_on(value: str) -> list[str]:
     return [c for c in CHECKS if c in names]  # canonical order, no repeats
 
 
-def describe_failures(result: AnalysisResult, checks: list[str]) -> list[str]:
+def _parse_percentage(value: str) -> float:
+    """Parse --max-missing / --max-duplicates: a percentage, ``5`` or ``5%``."""
+    text = value.strip().removesuffix("%").strip()
+    try:
+        number = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"expected a percentage such as 5 or 0.1%, got {value!r}"
+        ) from None
+    if not 0 <= number <= 100:
+        raise argparse.ArgumentTypeError(f"expected a percentage in [0, 100], got {value!r}")
+    return number
+
+
+def describe_failures(
+    result: AnalysisResult,
+    checks: list[str],
+    max_missing: float = 0.0,
+    max_duplicates: float = 0.0,
+) -> list[str]:
     """Describe each check of *checks* that found an issue in *result*."""
+    n_missing = len(result._missing_above(max_missing))
+    rows = result.shape[0]
+    dup_share = result.duplicate_row_count / rows * 100 if rows else 0.0
     details = {
-        "missing": f"{len(result.missing)} column(s) with missing values",
-        "duplicates": f"{result.duplicate_row_count} duplicate row(s)",
+        "missing": (
+            f"{n_missing} column(s) with more than {max_missing:g}% missing values"
+            if max_missing
+            else f"{n_missing} column(s) with missing values"
+        ),
+        "duplicates": (
+            f"{result.duplicate_row_count} duplicate row(s), {dup_share:.3g}% of the rows, "
+            f"more than {max_duplicates:g}%"
+            if max_duplicates
+            else f"{result.duplicate_row_count} duplicate row(s)"
+        ),
         "imbalance": f"{len(result.class_imbalance)} imbalanced column(s)",
         "anomalies": (
             f"{len({i for a in result.anomalies for i in a.row_indices})} row(s) flagged "
             f"in {len(result.anomalies)} column(s)"
         ),
     }
-    return [f"{c} ({details[c]})" for c in result.failed_checks(checks)]
+    failed = result.failed_checks(checks, max_missing=max_missing, max_duplicates=max_duplicates)
+    return [f"{c} ({details[c]})" for c in failed]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -164,6 +196,22 @@ def build_parser() -> argparse.ArgumentParser:
         f"{EXIT_ERROR} (unreadable file, invalid value) or 2 (invalid arguments).",
     )
     parser.add_argument(
+        "--max-missing",
+        type=_parse_percentage,
+        default=None,
+        metavar="PCT",
+        help="With --fail-on missing: tolerate up to PCT%% missing values per column, e.g. 5 "
+        "or 5%% (default: 0, any missing value fails).",
+    )
+    parser.add_argument(
+        "--max-duplicates",
+        type=_parse_percentage,
+        default=None,
+        metavar="PCT",
+        help="With --fail-on duplicates: tolerate up to PCT%% of duplicate rows, e.g. 0.1%% "
+        "(default: 0, any duplicate row fails).",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -179,7 +227,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """Entry point for the CLI."""
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    for option, value, check in (
+        ("--max-missing", args.max_missing, "missing"),
+        ("--max-duplicates", args.max_duplicates, "duplicates"),
+    ):
+        if value is not None and check not in args.fail_on:
+            parser.error(f"{option} has no effect without --fail-on {check} (or all)")
     logger = setup_logging(verbose=args.verbose)
     # The report uses box-drawing characters and may contain any column name. When
     # stdout is redirected on Windows its encoding is a legacy code page (cp1252…)
@@ -238,7 +293,12 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(EXIT_ERROR)
         print(f"JSON report saved to {args.json}")
 
-    failures = describe_failures(result, args.fail_on)
+    failures = describe_failures(
+        result,
+        args.fail_on,
+        max_missing=args.max_missing or 0.0,
+        max_duplicates=args.max_duplicates or 0.0,
+    )
     if failures:
         print(f"Failed checks (--fail-on): {'; '.join(failures)}", file=sys.stderr)
         sys.exit(EXIT_ISSUES)

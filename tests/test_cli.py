@@ -131,6 +131,60 @@ def test_cli_fail_on_still_prints_report_and_writes_json(sample_csv, tmp_path, c
     assert json.loads(out_path.read_text())["duplicate_row_count"] == 1
 
 
+@pytest.mark.parametrize("value", ["5", "5%", " 5 % "])
+def test_cli_max_missing_tolerates_up_to_the_percentage(tmp_path, capsys, value):
+    csv = tmp_path / "d.csv"
+    csv.write_text("x,y\n,a\n" + "".join(f"{i},a\n" for i in range(19)))  # 1 missing out of 20
+    main(["--input", str(csv), "--fail-on", "missing", "--max-missing", value])
+    assert capsys.readouterr().err == ""
+    with pytest.raises(SystemExit):  # the same file fails without the threshold
+        main(["--input", str(csv), "--fail-on", "missing"])
+
+
+def test_cli_max_missing_fails_above_the_percentage(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("x,y\n,a\n" + "".join(f"{i},a\n" for i in range(19)))  # 1 missing out of 20
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(csv), "--fail-on", "all", "--max-missing", "4.5"])
+    assert exc.value.code == EXIT_ISSUES
+    assert "missing (1 column(s) with more than 4.5% missing values)" in capsys.readouterr().err
+
+
+def test_cli_max_duplicates(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("x\n1\n1\n2\n3\n")  # 1 duplicate out of 4 rows: 25 %
+    main(["--input", str(csv), "--fail-on", "duplicates", "--max-duplicates", "25%"])
+    assert capsys.readouterr().err == ""
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(csv), "--fail-on", "duplicates", "--max-duplicates", "10%"])
+    assert exc.value.code == EXIT_ISSUES
+    err = capsys.readouterr().err
+    assert "duplicates (1 duplicate row(s), 25% of the rows, more than 10%)" in err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--max-missing", "5"],
+        ["--fail-on", "duplicates", "--max-missing", "5"],
+        ["--fail-on", "missing", "--max-duplicates", "5"],
+    ],
+)
+def test_cli_threshold_without_its_check_is_a_usage_error(sample_csv, capsys, args):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), *args])
+    assert exc.value.code == 2
+    assert "has no effect without --fail-on" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["abc", "-1", "101", "5%%", "nan"])
+def test_cli_invalid_percentage_is_a_usage_error(sample_csv, capsys, value):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--fail-on", "all", "--max-missing", value])
+    assert exc.value.code == 2
+    assert "--max-missing" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("value", ["nope", "missing,nope", "", " , "])
 def test_cli_fail_on_invalid_value_is_a_usage_error(sample_csv, capsys, value):
     with pytest.raises(SystemExit) as exc:

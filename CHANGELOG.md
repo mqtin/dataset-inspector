@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `--max-missing PCT` and `--max-duplicates PCT` set how many issues `--fail-on` tolerates:
+  `missing` fails only when a column has more than PCT % missing values, `duplicates` only when
+  more than PCT % of the rows are duplicates (`--max-missing 5%`, `--max-duplicates 0.1%`).
+  The default, 0, keeps failing on any issue. Given without their check in `--fail-on`, they
+  are an invalid argument (exit code 2).
+- `AnalysisResult.failed_checks(max_missing=..., max_duplicates=...)`: the same thresholds in
+  Python.
+
 ### Changed
 - **Breaking:** `ColumnStats.name` is renamed `ColumnStats.column`, like the column field of
   `MissingInfo`, `AnomalyInfo` and `ImbalanceInfo`. In the JSON report, `basic_stats[].name`

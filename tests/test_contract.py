@@ -102,6 +102,15 @@ def test_dataclass_fields(cls, names):
     assert [f.name for f in dataclasses.fields(cls)] == names
 
 
+def test_failed_checks_signature():
+    params = pyinspect.signature(AnalysisResult.failed_checks).parameters
+    kw = pyinspect.Parameter.KEYWORD_ONLY
+    assert [(p.name, p.kind, p.default) for p in list(params.values())[2:]] == [
+        ("max_missing", kw, 0.0),
+        ("max_duplicates", kw, 0.0),
+    ]
+
+
 def test_analysis_result_methods():
     for name in ("print_report", "to_json", "to_dict", "failed_checks"):
         assert callable(getattr(AnalysisResult, name)), name
@@ -133,6 +142,8 @@ def test_cli_options():
         "--keep-id-cols",
         "--json",
         "--fail-on",
+        "--max-missing",
+        "--max-duplicates",
         "-v",
         "--verbose",
         "--version",
