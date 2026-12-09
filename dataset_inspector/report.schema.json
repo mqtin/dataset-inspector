@@ -92,7 +92,7 @@
         "properties": {
           "column": { "type": "string" },
           "value_counts": {
-            "description": "Class (as a string) -> count, most frequent first.",
+            "description": "Class (as a string) -> count, most frequent first. Classes of different types with the same text (1 and \"1\") get their type name: \"1 (int)\", \"1 (str)\".",
             "type": "object",
             "additionalProperties": { "type": "integer", "minimum": 1 }
           },

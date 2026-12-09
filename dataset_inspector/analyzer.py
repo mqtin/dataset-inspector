@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import warnings
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, TextIO
@@ -65,7 +66,8 @@ class ImbalanceInfo:
     """A column whose minority/majority class count ratio is below the threshold."""
 
     column: str
-    # class -> count, most frequent first; classes are written as strings (str(value))
+    # class -> count, most frequent first. Classes are written as strings (str(value));
+    # classes of different types with the same text get their type: "1 (int)", "1 (str)"
     value_counts: dict[str, int]
     minority_majority_ratio: float  # rounded to 4 decimals
 
@@ -243,11 +245,11 @@ def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
         s = numeric[col]
         if s.notna().sum() == 0:  # all-missing column: nothing to compute
             nan = float("nan")
-            stats.append(ColumnStats(col, nan, nan, nan, nan, nan, nan, nan))
+            stats.append(ColumnStats(str(col), nan, nan, nan, nan, nan, nan, nan))
             continue
         stats.append(
             ColumnStats(
-                name=col,
+                name=str(col),
                 mean=float(s.mean()),
                 std=float(s.std()),
                 min=float(s.min()),
@@ -268,7 +270,7 @@ def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
         if n_missing > 0:
             result.append(
                 MissingInfo(
-                    column=col,
+                    column=str(col),
                     count=n_missing,
                     percentage=round(n_missing / len(df) * 100, 2),
                 )
@@ -289,6 +291,29 @@ def detect_duplicates(df: pd.DataFrame) -> tuple[int, list[tuple[int, int]]]:
     first_pos = pd.Series(positions).groupby(group_ids).transform("min").to_numpy()
     pairs = [(int(first_pos[p]), int(p)) for p in positions[is_dup]]
     return len(pairs), pairs
+
+
+def _class_labels(classes: Iterable[Any]) -> list[str]:
+    """Return one distinct text per class, to key ``ImbalanceInfo.value_counts``.
+
+    A class is written as ``str(value)``.  Classes of different types can have the
+    same text (``1`` and ``"1"`` in a column of mixed types): each of them then gets
+    its type name, ``"1 (int)"`` and ``"1 (str)"``, so that no count is lost.
+    """
+    values = list(classes)
+    texts = [str(v) for v in values]
+    shared = {t for t, n in Counter(texts).items() if n > 1}
+    labels: list[str] = []
+    seen: set[str] = set()
+    for value, text in zip(values, texts, strict=True):
+        label = f"{text} ({type(value).__name__})" if text in shared else text
+        # Still taken (same type name, or a class whose text spells this label): number it.
+        unique, n = label, 2
+        while unique in seen:
+            unique, n = f"{label} #{n}", n + 1
+        seen.add(unique)
+        labels.append(unique)
+    return labels
 
 
 def detect_class_imbalance(
@@ -329,8 +354,10 @@ def detect_class_imbalance(
         if ratio < threshold:
             results.append(
                 ImbalanceInfo(
-                    column=col,
-                    value_counts={str(k): int(v) for k, v in counts.items()},
+                    column=str(col),
+                    value_counts=dict(
+                        zip(_class_labels(counts.index), (int(v) for v in counts), strict=True)
+                    ),
                     minority_majority_ratio=round(ratio, 4),
                 )
             )
@@ -377,7 +404,7 @@ def detect_anomalies(
 
         flagged = [int(i) for i in np.flatnonzero(mask.to_numpy(dtype=bool, na_value=False))]
         if flagged:
-            anomalies.append(AnomalyInfo(column=col, row_indices=flagged, method=method))
+            anomalies.append(AnomalyInfo(column=str(col), row_indices=flagged, method=method))
 
     return anomalies
 
@@ -419,7 +446,7 @@ def analyze(
         raise ValueError(f"Target column not found in dataset: {target}")
     if target is not None and target in (ignore_cols or []):
         raise ValueError(f"Target column cannot be ignored: {target}")
-    ignored: dict[str, str] = {}
+    ignored: dict[Any, str] = {}  # column, as named in df -> reason
     unknown = [c for c in ignore_cols or [] if c not in df.columns]
     if unknown:
         raise ValueError(f"Columns to ignore not found in dataset: {', '.join(unknown)}")
@@ -451,5 +478,5 @@ def analyze(
             work, target=target, threshold=imbalance_threshold, max_categories=max_categories
         ),
         anomalies=anomalies,
-        ignored_columns=ignored,
+        ignored_columns={str(c): reason for c, reason in ignored.items()},
     )

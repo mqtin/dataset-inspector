@@ -201,6 +201,15 @@ def _assert_same(actual: Any, expected: Any, path: str = "$") -> None:
         assert type(actual) is type(expected), f"{path}: type differs"
 
 
+def test_json_report_matches_schema_with_non_text_column_names():
+    # inspect(df) accepts any column names; the report writes them as text.
+    data = pd.DataFrame({0: [1.0, 2.0, None, 4.0, 100.0], 1: ["a", "a", "a", "a", "b"]})
+    report = json.loads(inspect(data).to_json())
+    jsonschema.validate(report, _schema(), cls=jsonschema.Draft202012Validator)
+    assert report["missing"][0]["column"] == "0"
+    assert report["class_imbalance"][0]["column"] == "1"
+
+
 def test_json_report_golden(sample_csv):
     """The JSON report of examples/sample.csv, key order included."""
     actual = json.loads(inspect(sample_csv).to_json())

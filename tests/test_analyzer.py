@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -55,6 +56,37 @@ def test_class_imbalance_value_counts_keys_are_strings_most_frequent_first():
     data = pd.DataFrame({"y": [1] + [0] * 9})
     (info,) = detect_class_imbalance(data, target="y")
     assert list(info.value_counts.items()) == [("0", 9), ("1", 1)]
+
+
+def test_class_imbalance_keeps_classes_with_the_same_text_apart():
+    # 1 and "1" are two classes: str() alone would key both as "1" and lose a count.
+    data = pd.DataFrame({"y": ["x"] * 30 + [1] * 10 + ["1"] * 2}, dtype=object)
+    (info,) = detect_class_imbalance(data, target="y")
+    assert info.value_counts == {"x": 30, "1 (int)": 10, "1 (str)": 2}
+    assert sum(info.value_counts.values()) == len(data)
+    assert info.minority_majority_ratio == round(2 / 30, 4)
+
+
+def test_class_imbalance_labels_stay_distinct_when_a_class_spells_another():
+    data = pd.DataFrame({"y": ["x"] * 30 + [1] * 10 + ["1"] * 3 + ["1 (int)"] * 2}, dtype=object)
+    (info,) = detect_class_imbalance(data, target="y")
+    assert sum(info.value_counts.values()) == len(data)
+    assert len(info.value_counts) == 4
+
+
+def test_non_text_column_names_are_reported_as_text():
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame(rng.normal(size=(50, 2)))
+    data[2] = ["a"] * 45 + ["b"] * 5
+    data.loc[3, 0] = np.nan
+    data.loc[4, 1] = 99.0
+    result = analyze(data, ignore_cols=[1])
+    assert result.ignored_columns == {"1": "user"}
+    assert [s.name for s in result.basic_stats] == ["0"]
+    assert [m.column for m in result.missing] == ["0"]
+    assert [i.column for i in result.class_imbalance] == ["2"]
+    columns = [a.column for a in analyze(data).anomalies]
+    assert "1" in columns and all(isinstance(c, str) for c in columns)
 
 
 def test_anomalies_iqr(df):

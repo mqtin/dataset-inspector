@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- `inspect(df)` with column names that are not text (`pd.DataFrame(array)` has columns `0`,
+  `1`, …) put them unchanged in `ColumnStats.name`, `MissingInfo.column`,
+  `AnomalyInfo.column`, `ImbalanceInfo.column` and the `ignored_columns` keys, and the JSON
+  report did not match its schema. Column names are now always written as text, as in `dtypes`.
+- Class imbalance: classes of different types with the same text (`1` and `"1"` in a column of
+  mixed types) shared one `value_counts` key, and the count of one of them was lost. They now
+  get their type name: `"1 (int)"`, `"1 (str)"`.
+
 ## [0.2.0] - 2026-12-07
 
 The public API and the JSON report are now in the form planned for 1.0. This release has
