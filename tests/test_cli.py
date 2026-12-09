@@ -295,3 +295,16 @@ def test_cli_unwritable_json_exits_with_error(sample_csv, tmp_path, capsys):
     assert "could not write JSON report" in captured.err
     assert "Traceback" not in captured.err
     assert "Dataset Inspector" in captured.out  # the report was still printed
+
+
+def test_cli_repeated_column_names_warn(tmp_path, capsys):
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    path = tmp_path / "d.parquet"
+    pq.write_table(pa.table([[1, 2], [3, 4]], names=["a", "a"]), path)
+    main(["--input", str(path)])
+    captured = capsys.readouterr()
+    assert "a.1: int64" in captured.out
+    assert "Warning: repeated column names" in captured.err

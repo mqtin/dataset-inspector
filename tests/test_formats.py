@@ -337,3 +337,39 @@ def test_cli_unknown_format_is_a_usage_error(sample_csv, capsys):
     with pytest.raises(SystemExit) as exc:
         main(["--input", str(sample_csv), "--format", "xlsx"])
     assert exc.value.code == 2
+
+
+def test_parquet_with_repeated_column_names(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    path = tmp_path / "d.parquet"
+    pq.write_table(pa.table([[1, 1], [2, 2]], names=["a", "a"]), path)
+    with pytest.warns(UserWarning, match="'a' -> 'a.1'"):
+        result = inspect(path)
+    assert list(result.dtypes) == ["a", "a.1"]
+    assert result.duplicate_pairs == [(0, 1)]
+
+
+def test_invalid_parquet_is_a_value_error(tmp_path):
+    pytest.importorskip("pyarrow")
+    path = tmp_path / "d.parquet"
+    path.write_text("not parquet")
+    with pytest.raises(ValueError):
+        load_dataset(path)
+
+
+@pytest.mark.parametrize("name", ["d.csv.xz", "d.csv.zip", "d.jsonl.xz"])
+def test_damaged_compressed_file_is_a_value_error(tmp_path, name):
+    # lzma.LZMAError and zipfile.BadZipFile are neither ValueError nor OSError.
+    path = tmp_path / name
+    path.write_text("not compressed")
+    with pytest.raises(ValueError, match="damaged or unreadable file"):
+        load_dataset(path)
+
+
+@pytest.mark.parametrize("name", ["d.csv.gz", "d.jsonl.bz2"])
+def test_damaged_gzip_or_bz2_file_is_an_os_error(tmp_path, name):
+    path = tmp_path / name
+    path.write_text("not compressed")
+    with pytest.raises(OSError):
+        load_dataset(path)

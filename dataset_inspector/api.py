@@ -58,12 +58,22 @@ def inspect(
     Row numbers in the result are 0-based positions among the data rows: for a
     CSV file the header is excluded, and for JSON Lines blank lines are skipped.
 
+    Repeated column names are renamed as pandas renames a repeated CSV header
+    (``a``, ``a.1``, ``a.2``…), with a ``UserWarning``; *target* and
+    *ignore_cols* name the first such column.
+
+    These exception types are part of the public contract (see "Stability" in
+    the README); their messages are not.
+
     Raises:
         ValueError: unknown *target* or *ignore_cols* column, invalid threshold,
             unknown *anomaly_method* or *format*, *target* column with nested
-            values, or a JSON file that is not made of one object per row.
-        FileNotFoundError: *data* is a path that does not exist.
-        UnicodeDecodeError: the file is not valid *encoding*.
+            values, or a file whose content cannot be read (not valid CSV, JSON
+            or Parquet, not one object per row, damaged compressed file).
+            ``UnicodeDecodeError``, a subclass, when the file is not valid
+            *encoding*.
+        OSError: the file cannot be opened (``FileNotFoundError`` when it does
+            not exist); some damaged ``.gz`` and ``.bz2`` files raise it too.
         ImportError: a Parquet file, and pyarrow is not installed.
     """
     df = (
