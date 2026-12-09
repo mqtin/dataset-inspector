@@ -6,6 +6,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- The `parquet` extra requires **pyarrow 12** or later (was 10.0.1). With pyarrow 10 and 11, a
+  Python process that wrote a Parquet file could crash with a segmentation fault when exiting
+  (apache/arrow#36069, fixed in pyarrow 12.0.0): the test suite, which writes Parquet files,
+  did every few runs. Reading Parquet files, which is all dataset-inspector does, was not seen
+  to crash. See "Parquet and pyarrow" in the README.
+
 ## [0.3.0] - 2026-12-09
 
 Reads JSON, JSON Lines and Parquet files, and lets `--fail-on` tolerate a share of missing values

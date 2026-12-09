@@ -96,6 +96,18 @@ Nested values (lists and objects in JSON, list and struct columns in Parquet) ar
 content to find duplicate rows, and their columns are left out of the class-imbalance check:
 they cannot be `--target`.
 
+### Parquet and pyarrow
+
+The `parquet` extra requires **pyarrow 12 or later**. Older releases read Parquet files
+correctly, but pyarrow 10 and 11 have a bug in their shutdown: after a Parquet file is
+*written* (`df.to_parquet(...)`), the Python process can crash with a segmentation fault as it
+exits (exit code 139), once every few runs. dataset-inspector only reads Parquet files and was
+not seen to crash, but a script or a test suite that also writes Parquet files, for example to
+prepare the data it then passes to `inspect()`, can.
+In a CI pipeline that relies on the exit code of `--fail-on`, that crash reads as a failure.
+The bug is [apache/arrow#36069](https://github.com/apache/arrow/issues/36069), fixed in
+pyarrow 12.0.0 (May 2023).
+
 ## Use in CI
 
 By default the exit code does not depend on what the report finds. Pass `--fail-on` to make the
