@@ -134,6 +134,24 @@ def test_duplicates_empty_dataframe():
     assert detect_duplicates(pd.DataFrame()) == (0, [])
 
 
+@pytest.mark.parametrize("dtype", [object, "string"])
+def test_duplicates_compare_text_after_nul(dtype):
+    # pandas < 3.1 groups texts that differ only after a NUL character together.
+    text = pd.Series(["\x00x", "\x00y", "a\x00b", "a\x00c", "a\x00c"], dtype=dtype)
+    data = pd.DataFrame({"t": text, "n": [1] * 5})
+    assert detect_duplicates(data) == (1, [(3, 4)])
+
+
+def test_duplicates_text_after_nul_with_missing_values():
+    data = pd.DataFrame({"t": ["\x00x", "\x00y", None, None], "n": [1] * 4})
+    assert detect_duplicates(data) == (1, [(2, 3)])
+
+
+def test_duplicates_with_repeated_column_names():
+    data = pd.DataFrame([["\x00x", 1], ["\x00y", 1], ["\x00y", 1]], columns=["c", "c"])
+    assert detect_duplicates(data) == (1, [(1, 2)])
+
+
 @pytest.mark.parametrize("name", ["id", "ID", "user_id", "userId", "order-id", "Unnamed: 0"])
 def test_detect_id_columns_by_name(name):
     data = pd.DataFrame({name: [1, 2, 3], "x": [1, 1, 1]})
@@ -147,6 +165,11 @@ def test_detect_id_columns_by_name(name):
 )
 def test_detect_id_columns_requires_unique_int_or_text(values):
     assert detect_id_columns(pd.DataFrame({"id": values})) == []
+
+
+def test_detect_id_columns_compares_text_after_nul():
+    data = pd.DataFrame({"id": ["\x00a", "\x00b", "\x00c"], "x": [1, 1, 1]})
+    assert detect_id_columns(data) == ["id"]
 
 
 @pytest.mark.parametrize("name", ["paid", "valid", "width", "x"])

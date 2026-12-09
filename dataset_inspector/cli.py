@@ -16,9 +16,12 @@ from dataset_inspector.analyzer import (
     DEFAULT_MAX_CATEGORIES,
     DEFAULT_SEP,
     DEFAULT_Z_THRESHOLD,
+    FORMAT_NAMES,
+    FORMATS,
     AnalysisResult,
     analyze,
-    load_csv,
+    detect_format,
+    load_dataset,
 )
 from dataset_inspector.report import export_json, print_report
 from dataset_inspector.utils import setup_logging
@@ -102,13 +105,24 @@ def describe_failures(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dataset-inspector",
-        description="Analyze a CSV dataset and detect common data issues before ML training.",
+        description="Analyze a dataset (CSV, JSON, JSON Lines or Parquet) and detect common "
+        "data issues before ML training.",
     )
     parser.add_argument(
         "-i",
         "--input",
         required=True,
-        help="Path to the CSV file to analyze.",
+        help="Path to the file to analyze. Its format comes from the extension: .json, "
+        ".jsonl/.ndjson, .parquet/.pq (optionally followed by .gz, .bz2 or .xz), anything "
+        "else is read as CSV. See --format.",
+    )
+    parser.add_argument(
+        "--format",
+        choices=FORMATS,
+        default=None,
+        help="Format of the input file, when its extension does not tell: csv, json (an "
+        "array of objects, one per row), jsonl (one object per line) or parquet (needs "
+        "pyarrow: pip install 'dataset-inspector[parquet]').",
     )
     parser.add_argument(
         "--sep",
@@ -121,7 +135,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--encoding",
         default=DEFAULT_ENCODING,
         metavar="ENC",
-        help=f"Text encoding of the CSV file, e.g. latin-1 (default: {DEFAULT_ENCODING}).",
+        help="Text encoding of the CSV, JSON or JSON Lines file, e.g. latin-1 "
+        f"(default: {DEFAULT_ENCODING}).",
     )
     parser.add_argument(
         "-t",
@@ -242,24 +257,26 @@ def main(argv: list[str] | None = None) -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")
 
+    fmt = args.format or detect_format(args.input)
+    name = FORMAT_NAMES[fmt]
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", UserWarning)
-            df = load_csv(args.input, sep=args.sep, encoding=args.encoding)
+            df = load_dataset(args.input, format=fmt, sep=args.sep, encoding=args.encoding)
     except FileNotFoundError:
         print(f"Error: file not found – {args.input}", file=sys.stderr)
         sys.exit(EXIT_ERROR)
     except UnicodeDecodeError as exc:
-        logger.debug("Failed to decode CSV", exc_info=True)
+        logger.debug("Failed to decode %s", name, exc_info=True)
         print(
-            f"Error: could not read CSV – it is not valid {args.encoding} ({exc.reason} at "
+            f"Error: could not read {name} – it is not valid {args.encoding} ({exc.reason} at "
             f"byte {exc.start}); set its encoding with --encoding, e.g. --encoding latin-1",
             file=sys.stderr,
         )
         sys.exit(EXIT_ERROR)
     except Exception as exc:
-        logger.debug("Failed to load CSV", exc_info=True)
-        print(f"Error: could not read CSV – {exc}", file=sys.stderr)
+        logger.debug("Failed to load %s", name, exc_info=True)
+        print(f"Error: could not read {name} – {exc}", file=sys.stderr)
         sys.exit(EXIT_ERROR)
     for w in caught:
         if issubclass(w.category, UserWarning):
