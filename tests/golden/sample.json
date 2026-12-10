@@ -93,5 +93,26 @@
   ],
   "constant_columns": [],
   "date_columns": [],
-  "duplicate_cols": null
+  "duplicate_cols": null,
+  "categorical_stats": [
+    {
+      "column": "city",
+      "count": 20,
+      "distinct": 3,
+      "top_values": {
+        "Paris": 8,
+        "Lyon": 7,
+        "Marseille": 5
+      }
+    },
+    {
+      "column": "label",
+      "count": 20,
+      "distinct": 2,
+      "top_values": {
+        "positive": 14,
+        "negative": 6
+      }
+    }
+  ]
 }

@@ -49,6 +49,18 @@ class ColumnStats:
 
 
 @dataclass
+class CategoricalStats:
+    """Descriptive statistics for a text, categorical or boolean column."""
+
+    column: str
+    count: int  # non-missing values
+    distinct: int  # distinct non-missing values
+    # The most frequent values (at most TOP_VALUES) -> count, most frequent first. Values
+    # are written as text; values of different types with the same text get their type.
+    top_values: dict[str, int]
+
+
+@dataclass
 class MissingInfo:
     """Missing-value summary for a single column."""
 
@@ -128,6 +140,7 @@ class AnalysisResult:
     date_columns: list[DateInfo] = field(default_factory=list)
     # Columns compared to find duplicate rows; None: every column that is not ignored
     duplicate_cols: list[str] | None = None
+    categorical_stats: list[CategoricalStats] = field(default_factory=list)
 
     # ----- convenience helpers ----- #
     def print_report(self, file: TextIO | None = None) -> None:
@@ -214,6 +227,7 @@ class AnalysisResult:
             "constant_columns": [vars(c) for c in self.constant_columns],
             "date_columns": [vars(d) for d in self.date_columns],
             "duplicate_cols": self.duplicate_cols,
+            "categorical_stats": [vars(c) for c in self.categorical_stats],
         }
 
 
@@ -431,6 +445,7 @@ DEFAULT_MAX_CATEGORIES = 20
 DEFAULT_IQR_FACTOR = 1.5
 DEFAULT_Z_THRESHOLD = 3.0
 DEFAULT_QUASI_CONSTANT_THRESHOLD = 0.99
+TOP_VALUES = 5  # most frequent values listed per categorical column
 
 _ID_EXACT_NAMES = {"id", "uuid", "guid", "index", "key"}
 
@@ -643,10 +658,30 @@ def _value_counts(s: pd.Series) -> tuple[np.ndarray, np.ndarray]:
     return vc.index.to_numpy(dtype=object), vc.to_numpy(dtype=np.int64)
 
 
+# Value counts by column, shared by the checks that need them (see _cached_value_counts).
+ValueCountsCache = dict[Any, tuple[np.ndarray, np.ndarray]]
+
+
+def _cached_value_counts(
+    col: Any, s: pd.Series, cache: ValueCountsCache | None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return :func:`_value_counts` of column *col*, kept in *cache* when given.
+
+    The cache is keyed by column name: give it only for one DataFrame, whose
+    column names are unique.
+    """
+    if cache is None:
+        return _value_counts(s)
+    if col not in cache:
+        cache[col] = _value_counts(s)
+    return cache[col]
+
+
 def detect_constant_columns(
     df: pd.DataFrame,
     threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
     target: str | None = None,
+    cache: ValueCountsCache | None = None,
 ) -> list[ConstantInfo]:
     """Return the constant and quasi-constant columns of *df*.
 
@@ -659,7 +694,7 @@ def detect_constant_columns(
     """
     results: list[ConstantInfo] = []
     for col, s in df.items():
-        values, counts = _value_counts(s)
+        values, counts = _cached_value_counts(col, s, cache)
         total = int(counts.sum())
         if total < 2:
             continue
@@ -891,6 +926,29 @@ def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
     return stats
 
 
+def compute_categorical_stats(
+    df: pd.DataFrame, cache: ValueCountsCache | None = None
+) -> list[CategoricalStats]:
+    """Compute value counts for every text, categorical and boolean column.
+
+    Each column gets its count of non-missing values, of distinct values, and
+    its :data:`TOP_VALUES` most frequent values (ties: first seen first).
+    """
+    stats: list[CategoricalStats] = []
+    for col, s in df.select_dtypes(include=["object", "string", "category", "bool"]).items():
+        values, counts = _cached_value_counts(col, s, cache)
+        top = (int(n) for n in counts[:TOP_VALUES])
+        stats.append(
+            CategoricalStats(
+                column=str(col),
+                count=int(counts.sum()),
+                distinct=len(counts),
+                top_values=dict(zip(_class_labels(values[:TOP_VALUES]), top, strict=True)),
+            )
+        )
+    return stats
+
+
 def detect_missing(df: pd.DataFrame) -> list[MissingInfo]:
     """Return missing-value counts for columns that have any."""
     result: list[MissingInfo] = []
@@ -1079,9 +1137,9 @@ def analyze(
 
     Columns holding nested values (lists, objects, as read from JSON or Parquet)
     are compared by content for duplicate detection and left out of class
-    imbalance; *target* cannot be one of them.  Columns holding dates (see
-    :func:`detect_date_columns`) are left out of automatic class-imbalance
-    detection.
+    imbalance and categorical statistics; *target* cannot be one of them.
+    Columns holding dates (see :func:`detect_date_columns`) are left out of
+    categorical statistics and automatic class-imbalance detection.
 
     Thresholds: a class is imbalanced when minority/majority count ratio is
     below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
@@ -1153,8 +1211,10 @@ def analyze(
     if nested:
         logger.info("Columns with nested values: %s", nested)
     date_columns = detect_date_columns(work)
+    value_counts: ValueCountsCache = {}  # computed once for constant and categorical columns
     # Dates are not classes: left out of automatic class-imbalance detection.
-    not_classes = set(nested) | {d.column for d in date_columns if d.column != target}
+    dates = {d.column for d in date_columns}
+    not_classes = set(nested) | (dates - {target})
     dup_count, dup_pairs = detect_duplicates(work.loc[:, subset] if subset else work)
     # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -1178,8 +1238,12 @@ def analyze(
         anomalies=anomalies,
         ignored_columns={str(c): reason for c, reason in ignored.items()},
         constant_columns=detect_constant_columns(
-            work, threshold=quasi_constant_threshold, target=target
+            work, threshold=quasi_constant_threshold, target=target, cache=value_counts
         ),
         date_columns=date_columns,
         duplicate_cols=[str(c) for c in subset] or None,
+        categorical_stats=compute_categorical_stats(
+            work.loc[:, [c not in nested and str(c) not in dates for c in work.columns]],
+            cache=value_counts,
+        ),
     )

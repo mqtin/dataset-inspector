@@ -5,8 +5,10 @@ import pandas as pd
 import pytest
 
 from dataset_inspector.analyzer import (
+    TOP_VALUES,
     analyze,
     compute_basic_stats,
+    compute_categorical_stats,
     detect_anomalies,
     detect_class_imbalance,
     detect_constant_columns,
@@ -563,3 +565,59 @@ def test_duplicate_cols_name_the_first_repeated_column():
 def test_duplicate_cols_compare_nested_values_by_content():
     data = pd.DataFrame({"tags": [["x"], ["x"], ["y"]], "v": [1, 2, 3]})
     assert analyze(data, duplicate_cols=["tags"]).duplicate_pairs == [(0, 1)]
+
+
+# --- categorical statistics -------------------------------------------------
+
+
+def _cat_stats(data):
+    return {c.column: (c.count, c.distinct, c.top_values) for c in compute_categorical_stats(data)}
+
+
+def test_categorical_stats_text_category_and_bool_columns():
+    data = pd.DataFrame(
+        {
+            "t": ["b", "a", None, "a", "c"],
+            "c": pd.Categorical(["x", "x", "y", None, "x"], categories=["x", "y", "z"]),
+            "b": [True, False, True, True, True],
+            "n": [1.0, 2.0, 3.0, 4.0, 5.0],
+        }
+    )
+    assert _cat_stats(data) == {
+        "t": (4, 3, {"a": 2, "b": 1, "c": 1}),  # ties: first seen first
+        "c": (4, 2, {"x": 3, "y": 1}),  # unused category z not counted
+        "b": (5, 2, {"True": 4, "False": 1}),
+    }
+
+
+def test_categorical_stats_keep_the_most_frequent_values():
+    values = [f"v{i}" for i in range(10) for _ in range(10 - i)]  # v0 x10, v1 x9…
+    (stats,) = compute_categorical_stats(pd.DataFrame({"t": values}))
+    assert stats.distinct == 10
+    assert list(stats.top_values) == [f"v{i}" for i in range(TOP_VALUES)]
+
+
+def test_categorical_stats_empty_column():
+    data = pd.DataFrame({"t": pd.Series([None, None], dtype=object)})
+    assert _cat_stats(data) == {"t": (0, 0, {})}
+
+
+def test_categorical_stats_same_text_values_and_nul_text_are_kept_apart():
+    data = pd.DataFrame({"m": [1, "1", "1"], "nul": ["a\x00b", "a\x00c", "a\x00b"]})
+    stats = _cat_stats(data)
+    assert stats["m"] == (3, 2, {"1 (str)": 2, "1 (int)": 1})
+    assert stats["nul"] == (3, 2, {"a\x00b": 2, "a\x00c": 1})
+
+
+def test_analyze_categorical_stats_skip_ignored_date_and_nested_columns():
+    data = pd.DataFrame(
+        {
+            "user_id": ["u1", "u2", "u3"],
+            "day": ["2024-01-01", "2024-01-02", "2024-01-01"],
+            "tags": [["a"], ["b"], ["a"]],
+            "city": ["Paris", "Lyon", "Paris"],
+            "skip": ["x", "y", "z"],
+        }
+    )
+    result = analyze(data, ignore_cols=["skip"])
+    assert [c.column for c in result.categorical_stats] == ["city"]

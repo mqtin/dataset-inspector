@@ -29,6 +29,11 @@ uses [Semantic Versioning](https://semver.org/).
   in `--ignore-cols`, and are compared even when they look like identifiers. The report and the
   new `duplicate_cols` key of the JSON report (and `AnalysisResult.duplicate_cols`) give the
   columns compared, `null` (`None`) for every column that is not ignored.
+- Categorical statistics: every text, categorical and boolean column that is not ignored and
+  holds neither dates nor nested values gets its count of non-missing values, of distinct
+  values, and its 5 most frequent values, in a "Categorical Statistics" section, in
+  `AnalysisResult.categorical_stats` (a list of the new `CategoricalStats`: `column`, `count`,
+  `distinct`, `top_values`) and in the `categorical_stats` key of the JSON report.
 
 ### Changed
 - Date columns are left out of automatic class-imbalance detection: a text column of at most

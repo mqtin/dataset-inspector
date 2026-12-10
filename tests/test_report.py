@@ -108,3 +108,14 @@ def test_terminal_report_shortens_long_constant_values():
     out = buf.getvalue()
     assert value not in out
     assert repr("x" * (MAX_VALUE_WIDTH - 1) + "…") in out
+
+
+def test_terminal_report_categorical_stats():
+    from dataset_inspector.report import print_report
+
+    data = pd.DataFrame({"t": [f"v{i}" for i in range(7)] + ["v0"]})
+    buf = io.StringIO()
+    print_report(analyze(data), file=buf)
+    out = buf.getvalue()
+    assert "count=8  distinct=7" in out
+    assert "top: v0 (2), v1 (1), v2 (1), v3 (1), v4 (1), … and 2 more" in out

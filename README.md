@@ -20,6 +20,8 @@ common issues before training ML models.
 
 - **Input formats** – CSV, JSON, JSON Lines and Parquet, chosen from the file extension
 - **Basic statistics** – mean, std, min, max, median, quartiles for every numeric column
+- **Categorical statistics** – count, distinct values and the 5 most frequent values for every
+  text, categorical and boolean column
 - **Missing values** – per-column count and percentage
 - **Duplicate rows** – exact duplicate detection, on every column or on the ones you choose
 - **Identifier columns** – `id`, `user_id`, `userId`… are detected and excluded from duplicates, stats and anomalies
@@ -195,6 +197,7 @@ from dataset_inspector import inspect
 result = inspect("data.csv", target="label")  # or inspect(df) with a pandas DataFrame
 result.print_report()  # same report as the CLI
 
+result.categorical_stats  # [CategoricalStats(column='city', count=20, distinct=3, top_values={'Paris': 8, ...})]
 result.missing  # [MissingInfo(column='age', count=1, percentage=5.0), ...]
 result.duplicate_pairs  # [(first_row, duplicate_row), ...]
 result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
@@ -255,8 +258,8 @@ to any of the following requires a new major version:
 - the JSON report keys and their types (see above: new keys and new values of `method`, of
   the `ignored_columns` reasons and of the date `format` can appear in a minor release);
 - the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
-  `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `ConstantInfo`, `DateInfo`,
-  `__version__`): their parameters, fields and methods;
+  `ColumnStats`, `CategoricalStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`,
+  `ConstantInfo`, `DateInfo`, `__version__`): their parameters, fields and methods;
 - the row-numbering convention (0-based, header excluded);
 - the exception types raised by `inspect()` and the `AnalysisResult` methods, and the category
   of their warnings. A subclass of the type below can be raised:
@@ -324,6 +327,12 @@ Basic Statistics (numeric columns)
   petal.width
     mean=1.1993  std=0.7622  min=0.1000  max=2.5000
     q25=0.3000  median=1.3000  q75=1.8000
+
+Categorical Statistics (text, categorical, boolean columns)
+────────────────────────────────────────────────────────────
+  variety
+    count=150  distinct=3
+    top: Setosa (50), Versicolor (50), Virginica (50)
 
 Missing Values
 ────────────────────────────────────────────────────────────

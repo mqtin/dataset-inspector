@@ -17,7 +17,8 @@
     "anomalies",
     "constant_columns",
     "date_columns",
-    "duplicate_cols"
+    "duplicate_cols",
+    "categorical_stats"
   ],
   "properties": {
     "schema_version": { "const": 2 },
@@ -181,6 +182,28 @@
       "type": ["array", "null"],
       "items": { "type": "string" },
       "minItems": 1
+    },
+    "categorical_stats": {
+      "description": "One entry per text, categorical or boolean column that is not ignored, does not hold dates (see date_columns) and does not hold nested values.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "count", "distinct", "top_values"],
+        "properties": {
+          "column": { "type": "string" },
+          "count": { "description": "Non-missing values.", "type": "integer", "minimum": 0 },
+          "distinct": {
+            "description": "Distinct non-missing values.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "top_values": {
+            "description": "The 5 most frequent values (as strings) -> count, most frequent first; values with the same count in order of first appearance. Values of different types with the same text (1 and \"1\") get their type name: \"1 (int)\", \"1 (str)\".",
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
     }
   },
   "$defs": {

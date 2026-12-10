@@ -27,6 +27,7 @@ import dataset_inspector
 from dataset_inspector import (
     AnalysisResult,
     AnomalyInfo,
+    CategoricalStats,
     ColumnStats,
     ConstantInfo,
     DateInfo,
@@ -48,6 +49,7 @@ def test_public_names():
     assert set(dataset_inspector.__all__) == {
         "AnalysisResult",
         "AnomalyInfo",
+        "CategoricalStats",
         "ColumnStats",
         "ConstantInfo",
         "DateInfo",
@@ -99,6 +101,7 @@ def test_inspect_signature():
                 "constant_columns",
                 "date_columns",
                 "duplicate_cols",
+                "categorical_stats",
             ],
         ),
         (ColumnStats, ["column", "mean", "std", "min", "max", "median", "q25", "q75"]),
@@ -107,6 +110,7 @@ def test_inspect_signature():
         (ImbalanceInfo, ["column", "value_counts", "minority_majority_ratio"]),
         (ConstantInfo, ["column", "value", "count", "percentage", "distinct"]),
         (DateInfo, ["column", "format", "min", "max"]),
+        (CategoricalStats, ["column", "count", "distinct", "top_values"]),
     ],
     ids=lambda v: v.__name__ if isinstance(v, type) else "",
 )
@@ -229,6 +233,19 @@ def test_schema_is_shipped_and_valid():
             id="date-columns",
         ),
         pytest.param(lambda s: inspect(s, duplicate_cols=["city", "label"]), id="duplicate-cols"),
+        pytest.param(
+            lambda _: inspect(
+                pd.DataFrame(
+                    {
+                        "t": [1, "1", "a", None],
+                        "b": [True, False, True, True],
+                        "c": pd.Categorical(["x", "y", "x", "x"]),
+                        "e": [None, None, None, None],
+                    }
+                )
+            ),
+            id="categorical-stats",
+        ),
     ],
 )
 def test_json_report_matches_schema(sample_csv, result):

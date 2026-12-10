@@ -84,6 +84,17 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
             p(f"    mean={s.mean:.4f}  std={s.std:.4f}  min={s.min:.4f}  max={s.max:.4f}")
             p(f"    q25={s.q25:.4f}  median={s.median:.4f}  q75={s.q75:.4f}")
 
+    # --- Categorical stats ---
+    if result.categorical_stats:
+        p(_header("Categorical Statistics (text, categorical, boolean columns)"))
+        for cs in result.categorical_stats:
+            p(f"  {BOLD}{cs.column}{RESET}")
+            p(f"    count={cs.count}  distinct={cs.distinct}")
+            if cs.top_values:
+                top = ", ".join(f"{_shorten(v)} ({n})" for v, n in cs.top_values.items())
+                more = cs.distinct - len(cs.top_values)
+                p(f"    top: {top}{f', … and {more} more' if more > 0 else ''}")
+
     # --- Dates ---
     if result.date_columns:
         p(_header("Date Columns"))
