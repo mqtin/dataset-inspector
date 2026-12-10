@@ -95,6 +95,7 @@ def test_cli_fail_on_clean_dataset_returns_normally(clean_csv, capsys):
         ("x\n1\n1\n2\n", "duplicates"),
         ("y\n" + "a\n" * 9 + "b\n", "imbalance"),
         ("x\n" + "".join(f"{i}\n" for i in range(1, 10)) + "1000\n", "anomalies"),
+        ("x,y\n1,a\n2,a\n3,a\n", "constant"),
     ],
 )
 def test_cli_fail_on_each_check(tmp_path, capsys, content, check):
@@ -308,3 +309,19 @@ def test_cli_repeated_column_names_warn(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "a.1: int64" in captured.out
     assert "Warning: repeated column names" in captured.err
+
+
+def test_cli_quasi_constant_threshold(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("q\n" + "0\n" * 9 + "1\n")
+    main(["--input", str(csv)])
+    assert "No constant or quasi-constant columns" in capsys.readouterr().out
+    main(["--input", str(csv), "--quasi-constant-threshold", "0.9"])
+    assert "q: quasi-constant – 90.0% of non-missing values are '0'" in capsys.readouterr().out
+
+
+def test_cli_constant_column_in_report(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("x,c\n1,k\n2,k\n3,k\n")
+    main(["--input", str(csv)])
+    assert "c: constant – every non-missing value is 'k'" in capsys.readouterr().out

@@ -6,6 +6,18 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Constant and quasi-constant columns: a column whose non-missing values are all the same, or
+  whose most frequent value makes up at least 99% of them, is reported in a new "Constant
+  Columns" section, in `AnalysisResult.constant_columns` (a list of the new `ConstantInfo`:
+  `column`, `value`, `count`, `percentage`, `distinct`) and in the `constant_columns` key of
+  the JSON report. Ignored columns are not checked, and the `--target` column is reported only
+  when it is constant.
+- `--quasi-constant-threshold RATIO` (and `quasi_constant_threshold=` in `inspect()`), default
+  0.99: `1` reports constant columns only.
+- `constant` check for `--fail-on` and `AnalysisResult.failed_checks()`. `--fail-on all`
+  includes it: list the checks to keep a pipeline unchanged.
+
 ## [0.3.1] - 2026-12-09
 
 Fixes `inspect()` on a DataFrame or Parquet file with repeated column names, and raises

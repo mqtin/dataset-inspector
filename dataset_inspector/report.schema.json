@@ -14,7 +14,8 @@
     "ignored_columns",
     "duplicate_pairs",
     "class_imbalance",
-    "anomalies"
+    "anomalies",
+    "constant_columns"
   ],
   "properties": {
     "schema_version": { "const": 2 },
@@ -66,7 +67,7 @@
     },
     "duplicate_row_count": { "type": "integer", "minimum": 0 },
     "ignored_columns": {
-      "description": "Column -> reason it was excluded from duplicates, statistics, anomalies and class imbalance: 'user' (--ignore-cols) or 'id-like' (detected identifier). New reasons can be added in a minor release: handle the ones you don't know.",
+      "description": "Column -> reason it was excluded from duplicates, statistics, anomalies, class imbalance and constant columns: 'user' (--ignore-cols) or 'id-like' (detected identifier). New reasons can be added in a minor release: handle the ones you don't know.",
       "type": "object",
       "additionalProperties": { "type": "string" }
     },
@@ -118,6 +119,34 @@
             "type": "string"
           },
           "count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "constant_columns": {
+      "description": "Constant and quasi-constant columns among those not ignored: the most frequent value makes up at least the quasi-constant threshold of the non-missing values. Missing values are not counted; columns with fewer than two non-missing values are skipped.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "value", "count", "percentage", "distinct"],
+        "properties": {
+          "column": { "type": "string" },
+          "value": { "description": "The most frequent value, as text.", "type": "string" },
+          "count": {
+            "description": "Rows holding the most frequent value.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "percentage": {
+            "description": "Share of the non-missing values holding the most frequent value, rounded to 2 decimals.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "distinct": {
+            "description": "Distinct non-missing values: 1 when the column is constant.",
+            "type": "integer",
+            "minimum": 1
+          }
         }
       }
     }

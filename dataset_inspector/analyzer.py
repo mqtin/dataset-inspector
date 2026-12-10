@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 2
 
 # Checks accepted by ``AnalysisResult.failed_checks()`` and the CLI's --fail-on.
-CHECKS = ("missing", "duplicates", "imbalance", "anomalies")
+CHECKS = ("missing", "duplicates", "imbalance", "anomalies", "constant")
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +77,17 @@ class ImbalanceInfo:
     minority_majority_ratio: float  # rounded to 4 decimals
 
 
+@dataclass
+class ConstantInfo:
+    """A column whose non-missing values are all, or nearly all, the same value."""
+
+    column: str
+    value: str  # the most frequent value, as text
+    count: int  # rows holding it
+    percentage: float  # its share of the non-missing values, rounded to 2 decimals
+    distinct: int  # distinct non-missing values: 1 when the column is constant
+
+
 def _check_percentage(name: str, value: float) -> None:
     if not 0 <= value <= 100:
         raise ValueError(f"{name} must be a percentage in [0, 100], got {value}")
@@ -101,6 +112,7 @@ class AnalysisResult:
     class_imbalance: list[ImbalanceInfo] = field(default_factory=list)
     anomalies: list[AnomalyInfo] = field(default_factory=list)
     ignored_columns: dict[str, str] = field(default_factory=dict)  # column -> reason
+    constant_columns: list[ConstantInfo] = field(default_factory=list)
 
     # ----- convenience helpers ----- #
     def print_report(self, file: TextIO | None = None) -> None:
@@ -131,8 +143,9 @@ class AnalysisResult:
         """Return the checks among *checks* that found an issue.
 
         *checks* is one name or several among ``"missing"``, ``"duplicates"``,
-        ``"imbalance"`` and ``"anomalies"`` (default: all of them).  The result keeps
-        that canonical order, so ``result.failed_checks() == []`` means a clean dataset::
+        ``"imbalance"``, ``"anomalies"`` and ``"constant"`` (default: all of them).
+        The result keeps that canonical order, so ``result.failed_checks() == []``
+        means a clean dataset::
 
             >>> result.failed_checks(["missing", "duplicates"])
             ['duplicates']
@@ -160,6 +173,7 @@ class AnalysisResult:
             "duplicates": _above(self.duplicate_row_count, self.shape[0], max_duplicates),
             "imbalance": bool(self.class_imbalance),
             "anomalies": bool(self.anomalies),
+            "constant": bool(self.constant_columns),
         }
         return [c for c in CHECKS if c in names and found[c]]
 
@@ -182,6 +196,7 @@ class AnalysisResult:
             "duplicate_pairs": self.duplicate_pairs,
             "class_imbalance": [vars(i) for i in self.class_imbalance],
             "anomalies": [{**vars(a), "count": len(a.row_indices)} for a in self.anomalies],
+            "constant_columns": [vars(c) for c in self.constant_columns],
         }
 
 
@@ -398,6 +413,7 @@ DEFAULT_IMBALANCE_THRESHOLD = 0.4
 DEFAULT_MAX_CATEGORIES = 20
 DEFAULT_IQR_FACTOR = 1.5
 DEFAULT_Z_THRESHOLD = 3.0
+DEFAULT_QUASI_CONSTANT_THRESHOLD = 0.99
 
 _ID_EXACT_NAMES = {"id", "uuid", "guid", "index", "key"}
 
@@ -581,6 +597,70 @@ def _content_codes(s: pd.Series) -> np.ndarray:
     return codes
 
 
+def _value_text(value: Any) -> str:
+    """Return a value as text: ``str()``, or its content for a nested value."""
+    return str(value) if _is_hashable(value) else _content_text(value)
+
+
+def _value_counts(s: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    """Count the non-missing values of *s*: (distinct values, their counts).
+
+    Two arrays, most frequent value first; values with the same count keep the
+    order in which they first appear.  Counts are exact: nested values (lists,
+    dicts, arrays) are compared by content, and text is compared whole, NUL
+    characters included.
+    """
+    if _has_unhashable(s) or _has_nul_text(s):
+        codes = _content_codes(s)
+        present = codes >= 0
+        codes = codes[present]
+        counts = np.bincount(codes)
+        # Codes are numbered in order of first appearance: np.unique() finds them.
+        _, first = np.unique(codes, return_index=True)
+        values = s.to_numpy(dtype=object)[present][first]
+        order = np.argsort(-counts, kind="stable")
+        return values[order], counts[order].astype(np.int64)
+    vc = s.value_counts(sort=False, dropna=True)
+    vc = vc[vc > 0]  # a categorical column counts its unused categories too
+    vc = vc.sort_values(ascending=False, kind="stable")
+    return vc.index.to_numpy(dtype=object), vc.to_numpy(dtype=np.int64)
+
+
+def detect_constant_columns(
+    df: pd.DataFrame,
+    threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
+    target: str | None = None,
+) -> list[ConstantInfo]:
+    """Return the constant and quasi-constant columns of *df*.
+
+    A column is constant when its non-missing values are all the same, and
+    quasi-constant when its most frequent value makes up at least *threshold*
+    (a ratio in (0, 1]) of its non-missing values.  Missing values are not
+    counted, and a column with fewer than two non-missing values is skipped.
+    The *target* column is reported only when it is constant: a rare class is
+    class imbalance, reported as such.
+    """
+    results: list[ConstantInfo] = []
+    for col, s in df.items():
+        values, counts = _value_counts(s)
+        total = int(counts.sum())
+        if total < 2:
+            continue
+        top = int(counts[0])
+        if len(counts) > 1 and (col == target or top < threshold * total):
+            continue
+        results.append(
+            ConstantInfo(
+                column=str(col),
+                value=_value_text(values[0]),
+                count=top,
+                percentage=round(top / total * 100, 2),
+                distinct=len(counts),
+            )
+        )
+    return results
+
+
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
     """Compute descriptive statistics for every numeric column."""
     stats: list[ColumnStats] = []
@@ -657,7 +737,7 @@ def _class_labels(classes: Iterable[Any]) -> list[str]:
     its type name, ``"1 (int)"`` and ``"1 (str)"``, so that no count is lost.
     """
     values = list(classes)
-    texts = [str(v) for v in values]
+    texts = [_value_text(v) for v in values]
     shared = {t for t, n in Counter(texts).items() if n > 1}
     labels: list[str] = []
     seen: set[str] = set()
@@ -775,12 +855,14 @@ def analyze(
     max_categories: int = DEFAULT_MAX_CATEGORIES,
     iqr_factor: float = DEFAULT_IQR_FACTOR,
     z_threshold: float = DEFAULT_Z_THRESHOLD,
+    quasi_constant_threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
 ) -> AnalysisResult:
     """Run the full analysis pipeline on *df* and return an ``AnalysisResult``.
 
     Columns in *ignore_cols*, plus identifier-like columns when
     *auto_ignore_ids* is true, are excluded from duplicate detection,
-    statistics, anomaly detection and automatic class-imbalance detection.
+    statistics, anomaly detection, automatic class-imbalance detection and the
+    constant-column check.
     They are still listed in dtypes and checked for missing values.
 
     Columns holding nested values (lists, objects, as read from JSON or Parquet)
@@ -791,7 +873,9 @@ def analyze(
     below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
     considers text/categorical columns with at most *max_categories* distinct
     values; IQR outliers fall outside ``[Q1 - k*IQR, Q3 + k*IQR]`` with
-    k = *iqr_factor*; z-score outliers have ``|z| > z_threshold``.
+    k = *iqr_factor*; z-score outliers have ``|z| > z_threshold``; a column is
+    quasi-constant when its most frequent value makes up at least
+    *quasi_constant_threshold* (0 < t <= 1) of its non-missing values.
 
     Repeated column names (same text) are made unique as pandas does for a CSV
     header (``a``, ``a.1``…, see :func:`unique_column_names`), with a
@@ -805,6 +889,10 @@ def analyze(
         raise ValueError(f"iqr_factor must be > 0, got {iqr_factor}")
     if z_threshold <= 0:
         raise ValueError(f"z_threshold must be > 0, got {z_threshold}")
+    if not 0 < quasi_constant_threshold <= 1:
+        raise ValueError(
+            f"quasi_constant_threshold must be in (0, 1], got {quasi_constant_threshold}"
+        )
     logger.info("Starting analysis …")
     names, renames = unique_column_names(df.columns)
     if renames:
@@ -862,4 +950,7 @@ def analyze(
         ),
         anomalies=anomalies,
         ignored_columns={str(c): reason for c, reason in ignored.items()},
+        constant_columns=detect_constant_columns(
+            work, threshold=quasi_constant_threshold, target=target
+        ),
     )

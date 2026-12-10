@@ -12,6 +12,11 @@ from dataset_inspector.analyzer import AnalysisResult
 
 SEPARATOR = "─" * 60
 MAX_LISTED = 10  # items listed per section in the terminal; JSON has them all
+MAX_VALUE_WIDTH = 40  # longer values are cut in the terminal; JSON has them whole
+
+
+def _shorten(text: str, width: int = MAX_VALUE_WIDTH) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 # ---------------------------------------------------------------------------
@@ -66,7 +71,7 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     for col, dtype in result.dtypes.items():
         p(f"    • {col}: {dtype}")
     if result.ignored_columns:
-        p("  Ignored columns (excluded from duplicates, stats, anomalies, imbalance):")
+        p("  Ignored columns (excluded from duplicates, stats, anomalies, imbalance, constant):")
         for col, reason in result.ignored_columns.items():
             label = "identifier-like" if reason == "id-like" else "--ignore-cols"
             p(f"    • {col} ({label})")
@@ -87,6 +92,21 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
             p(f"  {colour}{m.column}: {m.count} ({m.percentage}%){RESET}")
     else:
         p(f"  {GREEN}No missing values detected.{RESET}")
+
+    # --- Constant columns ---
+    p(_header("Constant Columns"))
+    if result.constant_columns:
+        for c in result.constant_columns:
+            value = _shorten(c.value)
+            if c.distinct == 1:
+                p(f"  {RED}{c.column}: constant – every non-missing value is {value!r}{RESET}")
+            else:
+                p(
+                    f"  {YELLOW}{c.column}: quasi-constant – {c.percentage}% of non-missing "
+                    f"values are {value!r} ({c.distinct} distinct values){RESET}"
+                )
+    else:
+        p(f"  {GREEN}No constant or quasi-constant columns.{RESET}")
 
     # --- Duplicates ---
     p(_header("Duplicate Rows"))

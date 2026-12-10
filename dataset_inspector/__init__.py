@@ -14,6 +14,7 @@ from dataset_inspector.analyzer import (
     AnalysisResult,
     AnomalyInfo,
     ColumnStats,
+    ConstantInfo,
     ImbalanceInfo,
     MissingInfo,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "AnalysisResult",
     "AnomalyInfo",
     "ColumnStats",
+    "ConstantInfo",
     "ImbalanceInfo",
     "MissingInfo",
     "__version__",

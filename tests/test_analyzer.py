@@ -7,6 +7,7 @@ from dataset_inspector.analyzer import (
     compute_basic_stats,
     detect_anomalies,
     detect_class_imbalance,
+    detect_constant_columns,
     detect_duplicates,
     detect_id_columns,
     detect_missing,
@@ -313,3 +314,86 @@ def test_analyze_column_names_with_same_text():
 def test_analyze_unique_column_names_do_not_warn(df, recwarn):
     analyze(df)
     assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+# --- constant and quasi-constant columns ------------------------------------
+
+
+def test_constant_column():
+    data = pd.DataFrame({"c": ["x"] * 5, "v": [1, 2, 3, 4, 5]})
+    (info,) = detect_constant_columns(data)
+    assert (info.column, info.value, info.count, info.percentage, info.distinct) == (
+        "c",
+        "x",
+        5,
+        100.0,
+        1,
+    )
+
+
+def test_quasi_constant_column_at_threshold():
+    data = pd.DataFrame({"q": [0] * 99 + [1], "r": [0] * 98 + [1, 2]})
+    (info,) = detect_constant_columns(data)  # default threshold: 0.99
+    assert (info.column, info.value, info.count, info.percentage, info.distinct) == (
+        "q",
+        "0",
+        99,
+        99.0,
+        2,
+    )
+    assert [c.column for c in detect_constant_columns(data, threshold=0.98)] == ["q", "r"]
+    assert detect_constant_columns(data, threshold=1) == []
+
+
+def test_constant_columns_do_not_count_missing_values():
+    data = pd.DataFrame({"a": [5.0, 5.0, None, None], "b": [5.0, None, None, None]})
+    (info,) = detect_constant_columns(data)
+    assert (info.column, info.count, info.percentage) == ("a", 2, 100.0)  # b: 1 value only
+
+
+def test_constant_columns_skip_empty_and_single_row_datasets():
+    assert detect_constant_columns(pd.DataFrame({"a": [None, None]})) == []
+    assert detect_constant_columns(pd.DataFrame({"a": [1]})) == []
+    assert detect_constant_columns(pd.DataFrame()) == []
+
+
+def test_constant_target_reported_but_not_quasi_constant_target():
+    data = pd.DataFrame({"y": [0] * 199 + [1], "z": ["k"] * 200})
+    assert [c.column for c in detect_constant_columns(data, target="y")] == ["z"]
+    assert [c.column for c in detect_constant_columns(data, target="z")] == ["y", "z"]
+
+
+def test_constant_columns_compare_nested_values_and_nul_text_exactly():
+    data = pd.DataFrame(
+        {
+            "nested": [[1, 2], [1, 2], [1, 2]],
+            "objects": [{"a": 1}, {"a": 1}, {"a": 2}],
+            "nul": ["a\x00b", "a\x00c", "a\x00b"],
+        }
+    )
+    (info,) = detect_constant_columns(data)
+    assert (info.column, info.value, info.distinct) == ("nested", "[1, 2]", 1)
+
+
+def test_constant_columns_ignore_unused_categories():
+    data = pd.DataFrame({"c": pd.Categorical(["a", "a", "a"], categories=["a", "b"])})
+    (info,) = detect_constant_columns(data)
+    assert (info.value, info.distinct) == ("a", 1)
+
+
+def test_constant_columns_most_frequent_value_first_seen_on_ties():
+    data = pd.DataFrame({"t": ["b", "a", "a", "b"]})
+    (info,) = detect_constant_columns(data, threshold=0.5)
+    assert (info.value, info.count, info.percentage) == ("b", 2, 50.0)
+
+
+def test_analyze_constant_columns_skip_ignored_columns():
+    data = pd.DataFrame({"id": [1, 2, 3], "c": [0, 0, 0], "d": [1, 1, 1]})
+    result = analyze(data, ignore_cols=["d"])
+    assert [c.column for c in result.constant_columns] == ["c"]
+
+
+@pytest.mark.parametrize("value", [0, -0.5, 1.01])
+def test_analyze_invalid_quasi_constant_threshold(value):
+    with pytest.raises(ValueError, match="quasi_constant_threshold"):
+        analyze(pd.DataFrame({"a": [1, 2]}), quasi_constant_threshold=value)

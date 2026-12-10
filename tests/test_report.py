@@ -97,3 +97,14 @@ def test_no_color_env_disables_colour(monkeypatch):
     out = _FakeTTY()
     _report(out)
     assert "\033[" not in out.getvalue()
+
+
+def test_terminal_report_shortens_long_constant_values():
+    from dataset_inspector.report import MAX_VALUE_WIDTH, print_report
+
+    value = "x" * 100
+    buf = io.StringIO()
+    print_report(analyze(pd.DataFrame({"c": [value] * 3})), file=buf)
+    out = buf.getvalue()
+    assert value not in out
+    assert repr("x" * (MAX_VALUE_WIDTH - 1) + "…") in out

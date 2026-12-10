@@ -24,6 +24,8 @@ common issues before training ML models.
 - **Duplicate rows** – exact duplicate detection
 - **Identifier columns** – `id`, `user_id`, `userId`… are detected and excluded from duplicates, stats and anomalies
 - **Class imbalance** – minority/majority ratio check for categorical columns
+- **Constant columns** – columns with a single value, or where one value makes up at least 99%
+  of the non-missing values (quasi-constant): they carry little or no information for a model
 - **Anomaly detection** – IQR or z-score based outlier flagging
 - **Terminal report** – clean, colour-coded output
 - **JSON export** – optional machine-readable report
@@ -66,7 +68,8 @@ python -m dataset_inspector --input data.csv \
     --imbalance-threshold 0.4 \
     --max-categories 20 \
     --iqr-factor 1.5 \
-    --z-threshold 3.0
+    --z-threshold 3.0 \
+    --quasi-constant-threshold 0.99
 
 # Enable verbose / debug logging
 python -m dataset_inspector --input data.csv -v
@@ -124,7 +127,7 @@ dataset-inspector --input data.csv --target label --fail-on all --json report.js
 ```
 
 `--fail-on` takes a comma-separated list of `missing`, `duplicates`, `imbalance`, `anomalies`,
-or `all`. The report is still printed and the JSON file still written; the failed checks are
+`constant`, or `all`. The report is still printed and the JSON file still written; the failed checks are
 listed on stderr.
 
 By default any missing value or duplicate row fails its check. Real datasets often have a few:
@@ -149,6 +152,12 @@ The `%` sign is optional (`--max-missing 5` is the same). A threshold whose chec
 `anomalies` flags statistical outliers, which most real datasets have: tune `--iqr-factor` or
 `--z-threshold`, or leave it out of `--fail-on`, if it fails too often.
 
+`constant` fails on a constant column, and on a quasi-constant one: a column whose most frequent
+value makes up at least `--quasi-constant-threshold` of its non-missing values (default 0.99,
+`1` for constant columns only). Missing values are not counted, and a column with fewer than
+two non-missing values is skipped. The `--target` column is reported only when it is constant:
+a rare class is class imbalance.
+
 ## Python API
 
 Use it from a script or a notebook:
@@ -164,6 +173,7 @@ result.duplicate_pairs  # [(first_row, duplicate_row), ...]
 result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
 result.class_imbalance  # [ImbalanceInfo(column='label', value_counts={'a': 9, 'b': 1}, ...)]
 result.ignored_columns  # {'id': 'id-like'}
+result.constant_columns  # [ConstantInfo(column='country', value='FR', count=998, percentage=99.8, distinct=2)]
 result.to_dict()  # plain dict
 result.to_json("report.json")  # strict JSON, also returned as a string
 
@@ -175,7 +185,7 @@ result.failed_checks(max_missing=5, max_duplicates=0.1)  # same as --max-missing
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
 `ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
-`z_threshold`, plus `format`, `sep` and `encoding` to read a file (ignored for a DataFrame).
+`z_threshold`, `quasi_constant_threshold`, plus `format`, `sep` and `encoding` to read a file (ignored for a DataFrame).
 A CSV file that looks read with the wrong separator emits a `UserWarning`, and so do repeated
 column names (see "Input formats").
 
@@ -215,8 +225,8 @@ to any of the following requires a new major version:
 - the JSON report keys and their types (see above: new keys and new values of `method` and
   of the `ignored_columns` reasons can appear in a minor release);
 - the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
-  `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `__version__`): their
-  parameters, fields and methods;
+  `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `ConstantInfo`,
+  `__version__`): their parameters, fields and methods;
 - the row-numbering convention (0-based, header excluded);
 - the exception types raised by `inspect()` and the `AnalysisResult` methods, and the category
   of their warnings. A subclass of the type below can be raised:
@@ -288,6 +298,10 @@ Basic Statistics (numeric columns)
 Missing Values
 ────────────────────────────────────────────────────────────
   No missing values detected.
+
+Constant Columns
+────────────────────────────────────────────────────────────
+  No constant or quasi-constant columns.
 
 Duplicate Rows
 ────────────────────────────────────────────────────────────

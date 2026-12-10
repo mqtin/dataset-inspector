@@ -28,6 +28,7 @@ from dataset_inspector import (
     AnalysisResult,
     AnomalyInfo,
     ColumnStats,
+    ConstantInfo,
     ImbalanceInfo,
     MissingInfo,
     inspect,
@@ -47,6 +48,7 @@ def test_public_names():
         "AnalysisResult",
         "AnomalyInfo",
         "ColumnStats",
+        "ConstantInfo",
         "ImbalanceInfo",
         "MissingInfo",
         "__version__",
@@ -69,6 +71,7 @@ def test_inspect_signature():
         ("max_categories", kw, 20),
         ("iqr_factor", kw, 1.5),
         ("z_threshold", kw, 3.0),
+        ("quasi_constant_threshold", kw, 0.99),
         ("sep", kw, ","),
         ("encoding", kw, "utf-8"),
         ("format", kw, None),
@@ -90,12 +93,14 @@ def test_inspect_signature():
                 "class_imbalance",
                 "anomalies",
                 "ignored_columns",
+                "constant_columns",
             ],
         ),
         (ColumnStats, ["column", "mean", "std", "min", "max", "median", "q25", "q75"]),
         (MissingInfo, ["column", "count", "percentage"]),
         (AnomalyInfo, ["column", "row_indices", "method"]),
         (ImbalanceInfo, ["column", "value_counts", "minority_majority_ratio"]),
+        (ConstantInfo, ["column", "value", "count", "percentage", "distinct"]),
     ],
     ids=lambda v: v.__name__ if isinstance(v, type) else "",
 )
@@ -115,7 +120,7 @@ def test_failed_checks_signature():
 def test_analysis_result_methods():
     for name in ("print_report", "to_json", "to_dict", "failed_checks"):
         assert callable(getattr(AnalysisResult, name)), name
-    assert CHECKS == ("missing", "duplicates", "imbalance", "anomalies")
+    assert CHECKS == ("missing", "duplicates", "imbalance", "anomalies", "constant")
 
 
 # ---------------------------------------------------------------------------
@@ -140,6 +145,7 @@ def test_cli_options():
         "--max-categories",
         "--iqr-factor",
         "--z-threshold",
+        "--quasi-constant-threshold",
         "--ignore-cols",
         "--keep-id-cols",
         "--json",
@@ -198,6 +204,10 @@ def test_schema_is_shipped_and_valid():
         pytest.param(
             lambda _: inspect(pd.DataFrame({"v": [{"a": 1}, {"a": 1}], "t": [[1], [2]]})),
             id="nested-values",
+        ),
+        pytest.param(
+            lambda _: inspect(pd.DataFrame({"c": [7] * 200, "q": [0] * 199 + [1]})),
+            id="constant-columns",
         ),
     ],
 )

@@ -90,5 +90,6 @@
       "method": "iqr",
       "count": 1
     }
-  ]
+  ],
+  "constant_columns": []
 }

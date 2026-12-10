@@ -11,6 +11,7 @@ from dataset_inspector.analyzer import (
     DEFAULT_IMBALANCE_THRESHOLD,
     DEFAULT_IQR_FACTOR,
     DEFAULT_MAX_CATEGORIES,
+    DEFAULT_QUASI_CONSTANT_THRESHOLD,
     DEFAULT_SEP,
     DEFAULT_Z_THRESHOLD,
     AnalysisResult,
@@ -30,6 +31,7 @@ def inspect(
     max_categories: int = DEFAULT_MAX_CATEGORIES,
     iqr_factor: float = DEFAULT_IQR_FACTOR,
     z_threshold: float = DEFAULT_Z_THRESHOLD,
+    quasi_constant_threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
     sep: str = DEFAULT_SEP,
     encoding: str = DEFAULT_ENCODING,
     format: str | None = None,
@@ -91,4 +93,5 @@ def inspect(
         max_categories=max_categories,
         iqr_factor=iqr_factor,
         z_threshold=z_threshold,
+        quasi_constant_threshold=quasi_constant_threshold,
     )
