@@ -84,6 +84,13 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
             p(f"    mean={s.mean:.4f}  std={s.std:.4f}  min={s.min:.4f}  max={s.max:.4f}")
             p(f"    q25={s.q25:.4f}  median={s.median:.4f}  q75={s.q75:.4f}")
 
+    # --- Dates ---
+    if result.date_columns:
+        p(_header("Date Columns"))
+        for d in result.date_columns:
+            kind = "datetime column" if d.format is None else f"text, {d.format}"
+            p(f"  {BOLD}{d.column}{RESET}: {d.min} → {d.max}  ({kind})")
+
     # --- Missing values ---
     p(_header("Missing Values"))
     if result.missing:

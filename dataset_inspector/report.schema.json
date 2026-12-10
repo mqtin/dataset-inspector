@@ -15,7 +15,8 @@
     "duplicate_pairs",
     "class_imbalance",
     "anomalies",
-    "constant_columns"
+    "constant_columns",
+    "date_columns"
   ],
   "properties": {
     "schema_version": { "const": 2 },
@@ -147,6 +148,26 @@
             "type": "integer",
             "minimum": 1
           }
+        }
+      }
+    },
+    "date_columns": {
+      "description": "Columns holding dates, among those not ignored: datetime columns, and text columns whose every non-missing value writes a date in the same format. They are left out of automatic class-imbalance detection.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "format", "min", "max"],
+        "properties": {
+          "column": { "type": "string" },
+          "format": {
+            "description": "How the text writes the date, a time may follow: 'YYYY-MM-DD', 'YYYY/MM/DD', 'DD/MM/YYYY', 'MM/DD/YYYY', 'DD-MM-YYYY', 'MM-DD-YYYY' or 'DD.MM.YYYY'. null for a column that already holds dates (datetime dtype). New formats can be added in a minor release: handle the ones you don't know.",
+            "type": ["string", "null"]
+          },
+          "min": {
+            "description": "Earliest date, ISO 8601: '2024-01-31' when no value has a time, else '2024-01-31T08:15:00' (with its UTC offset for times in a time zone).",
+            "type": "string"
+          },
+          "max": { "description": "Latest date, same form as min.", "type": "string" }
         }
       }
     }

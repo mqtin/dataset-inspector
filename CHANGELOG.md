@@ -17,6 +17,18 @@ uses [Semantic Versioning](https://semver.org/).
   0.99: `1` reports constant columns only.
 - `constant` check for `--fail-on` and `AnalysisResult.failed_checks()`. `--fail-on all`
   includes it: list the checks to keep a pipeline unchanged.
+- Date columns: datetime columns, and text columns whose every non-missing value writes a date
+  in one format (`YYYY-MM-DD` with an optional time zone, `YYYY/MM/DD`, `DD/MM/YYYY`,
+  `MM/DD/YYYY`, `DD-MM-YYYY`, `MM-DD-YYYY`, `DD.MM.YYYY`, each with an optional time), are
+  reported with their earliest and latest date in a "Date Columns" section, in
+  `AnalysisResult.date_columns` (a list of the new `DateInfo`: `column`, `format`, `min`,
+  `max`) and in the `date_columns` key of the JSON report. Values that read both day first and
+  month first are read day first. See "Date columns" in the README.
+
+### Changed
+- Date columns are left out of automatic class-imbalance detection: a text column of at most
+  `--max-categories` distinct dates was checked as if its dates were classes. A date
+  column given as `--target` is still checked.
 
 ## [0.3.1] - 2026-12-09
 

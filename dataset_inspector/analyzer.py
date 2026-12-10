@@ -88,6 +88,18 @@ class ConstantInfo:
     distinct: int  # distinct non-missing values: 1 when the column is constant
 
 
+@dataclass
+class DateInfo:
+    """A column holding dates: a datetime column, or text that reads as dates."""
+
+    column: str
+    # How the text writes the date: "YYYY-MM-DD", "DD/MM/YYYY"… (an optional time may
+    # follow); None for a column that already holds dates (datetime dtype).
+    format: str | None
+    min: str  # earliest date, ISO 8601: "2024-01-31", or "2024-01-31T08:15:00" with a time
+    max: str  # latest date, same form
+
+
 def _check_percentage(name: str, value: float) -> None:
     if not 0 <= value <= 100:
         raise ValueError(f"{name} must be a percentage in [0, 100], got {value}")
@@ -113,6 +125,7 @@ class AnalysisResult:
     anomalies: list[AnomalyInfo] = field(default_factory=list)
     ignored_columns: dict[str, str] = field(default_factory=dict)  # column -> reason
     constant_columns: list[ConstantInfo] = field(default_factory=list)
+    date_columns: list[DateInfo] = field(default_factory=list)
 
     # ----- convenience helpers ----- #
     def print_report(self, file: TextIO | None = None) -> None:
@@ -197,6 +210,7 @@ class AnalysisResult:
             "class_imbalance": [vars(i) for i in self.class_imbalance],
             "anomalies": [{**vars(a), "count": len(a.row_indices)} for a in self.anomalies],
             "constant_columns": [vars(c) for c in self.constant_columns],
+            "date_columns": [vars(d) for d in self.date_columns],
         }
 
 
@@ -661,6 +675,194 @@ def detect_constant_columns(
     return results
 
 
+# Dates written as text. Each format is (name, regex of the date, day group, month group);
+# a time may follow, after "T" or a space: HH:MM, HH:MM:SS, HH:MM:SS.fraction.  Only ISO 8601
+# dates may end with a time zone: Z, +HH, +HHMM or +HH:MM.
+_TIME_RE = r"(?:[T ](?P<H>\d{1,2}):(?P<M>\d{2})(?::(?P<S>\d{2})(?:[.,](?P<F>\d{1,9}))?)?)?"
+_TZ_RE = r"(?P<tz>Z|[+-]\d{2}(?::?\d{2})?)?"
+_DATE_FORMATS: tuple[tuple[str, str, str, str], ...] = (
+    ("YYYY-MM-DD", r"(?P<Y>\d{4})-(?P<a>\d{2})-(?P<b>\d{2})" + _TIME_RE + _TZ_RE, "b", "a"),
+    ("YYYY/MM/DD", r"(?P<Y>\d{4})/(?P<a>\d{1,2})/(?P<b>\d{1,2})" + _TIME_RE, "b", "a"),
+    # Day first, then month first: a column that reads both ways is read day first.
+    ("DD/MM/YYYY", r"(?P<a>\d{1,2})/(?P<b>\d{1,2})/(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
+    ("MM/DD/YYYY", r"(?P<a>\d{1,2})/(?P<b>\d{1,2})/(?P<Y>\d{4})" + _TIME_RE, "b", "a"),
+    ("DD-MM-YYYY", r"(?P<a>\d{1,2})-(?P<b>\d{1,2})-(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
+    ("MM-DD-YYYY", r"(?P<a>\d{1,2})-(?P<b>\d{1,2})-(?P<Y>\d{4})" + _TIME_RE, "b", "a"),
+    ("DD.MM.YYYY", r"(?P<a>\d{1,2})\.(?P<b>\d{1,2})\.(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
+)
+_DATE_PATTERNS = {name: re.compile(regex) for name, regex, _, _ in _DATE_FORMATS}
+_STRPTIME_DATES = {
+    "YYYY-MM-DD": "%Y-%m-%d",
+    "YYYY/MM/DD": "%Y/%m/%d",
+    "DD/MM/YYYY": "%d/%m/%Y",
+    "MM/DD/YYYY": "%m/%d/%Y",
+    "DD-MM-YYYY": "%d-%m-%Y",
+    "MM-DD-YYYY": "%m-%d-%Y",
+    "DD.MM.YYYY": "%d.%m.%Y",
+}
+_DATE_SAMPLE = 100  # values tried before reading a whole text column as dates
+
+
+def _parse_dates(parts: pd.DataFrame, day: str, month: str) -> pd.Series | None:
+    """Build timestamps from the groups of a date regex, or None if one is not a date."""
+    numbers = {
+        "year": parts["Y"],
+        "month": parts[month],
+        "day": parts[day],
+        "hour": parts["H"],
+        "minute": parts["M"],
+        "second": parts["S"],
+    }
+    frame = pd.DataFrame({k: v.fillna("0").astype("int64") for k, v in numbers.items()})
+    if (frame["hour"] > 23).any() or (frame["minute"] > 59).any() or (frame["second"] > 59).any():
+        return None
+    stamps = pd.to_datetime(frame, errors="coerce")  # NaT for 31/02, a month 13…
+    if stamps.isna().any():
+        return None
+    nanoseconds = parts["F"].fillna("").str.ljust(9, "0").astype("int64")
+    stamps = stamps + pd.to_timedelta(nanoseconds, unit="ns")
+    if "tz" not in parts:
+        return stamps
+    tz = parts["tz"]
+    if tz.isna().all():
+        return stamps
+    if tz.isna().any():
+        return None  # local times mixed with times in a time zone: no single timeline
+    digits = tz.str.replace(":", "", regex=False).str.slice(1).str.ljust(4, "0")
+    minutes = digits.str.slice(0, 2).astype("int64") * 60 + digits.str.slice(2).astype("int64")
+    sign = tz.str.slice(0, 1).map({"-": -1}).fillna(1).astype("int64")
+    utc = stamps - pd.to_timedelta(sign * minutes.where(tz != "Z", 0), unit="m")
+    return utc.dt.tz_localize("UTC")
+
+
+def _strptime_format(name: str, match: re.Match[str]) -> tuple[str, bool]:
+    """Return the strptime format of the value *match* matched, and whether it has a zone."""
+    fmt = _STRPTIME_DATES[name]
+    text = match.string
+    if match.group("H") is not None:
+        fmt += text[match.start("H") - 1] + "%H:%M"  # "T" or " " before the time
+        if match.group("S") is not None:
+            fmt += ":%S"
+            if match.group("F") is not None:
+                fmt += text[match.start("F") - 1] + "%f"  # "." or ","
+    aware = "tz" in match.re.groupindex and match.group("tz") is not None
+    return fmt + ("%z" if aware else ""), aware
+
+
+def _read_dates(
+    values: pd.Series, first: re.Match[str], name: str, regex: str, day: str, month: str
+) -> pd.Series | None:
+    """Read every value of *values* as a date in the format *name*, or return None.
+
+    The values all match *regex* (*first* is the match of the first one), and
+    all have a time zone or none has.  Fast path: pandas parses the values
+    written like the first one (same time precision) with a strptime format.
+    The others, if any, are read from the groups of *regex*.
+    """
+    fmt, aware = _strptime_format(name, first)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            stamps = pd.to_datetime(values, format=fmt, errors="coerce", utc=aware)
+    except (ValueError, TypeError, OverflowError):
+        dtype = "datetime64[ns, UTC]" if aware else "datetime64[ns]"
+        stamps = pd.Series(pd.NaT, index=values.index, dtype=dtype)
+    rest = stamps.isna().to_numpy()
+    if not rest.any():
+        return stamps
+    parts = values[rest].str.extract(f"^{regex}$")
+    others = _parse_dates(parts, day, month)
+    if others is None:
+        return None  # 31/02, 25:00…
+    dates: pd.Series = pd.concat([stamps[~rest], others])
+    return dates
+
+
+def _text_dates(s: pd.Series) -> tuple[str, pd.Series] | None:
+    """Read a text column as dates: (format name, dates of its distinct values), or None.
+
+    Every non-missing value must be a date written in the same format.
+    """
+    values = s.dropna().astype(object)  # categorical and string dtypes too
+    if not len(values) or pd.api.types.infer_dtype(values, skipna=False) != "string":
+        return None
+    sample = values.iloc[:_DATE_SAMPLE]
+    deduplicated = False
+    for name, regex, day, month in _DATE_FORMATS:
+        pattern = _DATE_PATTERNS[name]
+        if not all(pattern.fullmatch(v) for v in sample):
+            continue
+        if not deduplicated:
+            # Dates repeat: read each text once. dict keys compare text whole (pandas
+            # < 3.1 stops at a NUL character).
+            values = pd.Series(list(dict.fromkeys(values)), dtype=object)
+            deduplicated = True
+        # Every value is checked here, not left to pandas: pandas 1.5 parses ISO
+        # 8601 text that does not match the format exactly (no time zone…).
+        matches = [pattern.fullmatch(v) for v in values]
+        if not all(matches):
+            continue
+        if "tz" in pattern.groupindex and len({m.group("tz") is None for m in matches if m}) > 1:
+            continue  # local times mixed with times in a time zone: no single timeline
+        first = matches[0]
+        assert first is not None
+        stamps = _read_dates(values, first, name, regex, day, month)
+        if stamps is not None:
+            return name, stamps
+    return None
+
+
+def _date_text(stamp: pd.Timestamp, with_time: bool) -> str:
+    return stamp.isoformat() if with_time else stamp.date().isoformat()
+
+
+def detect_date_columns(df: pd.DataFrame) -> list[DateInfo]:
+    """Return the columns of *df* that hold dates, with their earliest and latest date.
+
+    A column holds dates when its dtype is a datetime one, when it holds Python
+    dates or datetimes, or when every non-missing value is text writing a date in
+    one of the supported formats: ``YYYY-MM-DD`` (ISO 8601, with an optional time
+    zone), ``YYYY/MM/DD``, ``DD/MM/YYYY``, ``MM/DD/YYYY``, ``DD-MM-YYYY``,
+    ``MM-DD-YYYY`` and ``DD.MM.YYYY``, each optionally followed by a time.  When
+    every value reads both day first and month first, it is read day first.
+    Times in a time zone are converted to UTC.
+    """
+    results: list[DateInfo] = []
+    for col, s in df.items():
+        fmt: str | None = None
+        if pd.api.types.is_datetime64_any_dtype(s):
+            stamps = s.dropna()
+        elif pd.api.types.is_object_dtype(s) and pd.api.types.infer_dtype(s, skipna=True) in (
+            "datetime",
+            "datetime64",
+            "date",
+        ):
+            try:
+                stamps = pd.to_datetime(s.dropna())
+            except (ValueError, TypeError):  # times in several time zones
+                try:
+                    stamps = pd.to_datetime(s.dropna(), utc=True)
+                except (ValueError, TypeError):
+                    continue
+        else:
+            found = _text_dates(s) if not _has_unhashable(s) else None
+            if found is None:
+                continue
+            fmt, stamps = found
+        if not len(stamps):
+            continue
+        with_time = stamps.dt.tz is not None or bool((stamps != stamps.dt.normalize()).any())
+        results.append(
+            DateInfo(
+                column=str(col),
+                format=fmt,
+                min=_date_text(stamps.min(), with_time),
+                max=_date_text(stamps.max(), with_time),
+            )
+        )
+    return results
+
+
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
     """Compute descriptive statistics for every numeric column."""
     stats: list[ColumnStats] = []
@@ -867,7 +1069,9 @@ def analyze(
 
     Columns holding nested values (lists, objects, as read from JSON or Parquet)
     are compared by content for duplicate detection and left out of class
-    imbalance; *target* cannot be one of them.
+    imbalance; *target* cannot be one of them.  Columns holding dates (see
+    :func:`detect_date_columns`) are left out of automatic class-imbalance
+    detection.
 
     Thresholds: a class is imbalanced when minority/majority count ratio is
     below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
@@ -928,6 +1132,9 @@ def analyze(
         raise ValueError(f"Target column contains nested values (lists or objects): {target}")
     if nested:
         logger.info("Columns with nested values: %s", nested)
+    date_columns = detect_date_columns(work)
+    # Dates are not classes: left out of automatic class-imbalance detection.
+    not_classes = set(nested) | {d.column for d in date_columns if d.column != target}
     dup_count, dup_pairs = detect_duplicates(work)
     # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -943,7 +1150,7 @@ def analyze(
         duplicate_row_count=dup_count,
         duplicate_pairs=dup_pairs,
         class_imbalance=detect_class_imbalance(
-            work.drop(columns=nested),
+            work.loc[:, [str(c) not in not_classes for c in work.columns]],
             target=target,
             threshold=imbalance_threshold,
             max_categories=max_categories,
@@ -953,4 +1160,5 @@ def analyze(
         constant_columns=detect_constant_columns(
             work, threshold=quasi_constant_threshold, target=target
         ),
+        date_columns=date_columns,
     )

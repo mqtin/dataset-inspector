@@ -29,6 +29,7 @@ from dataset_inspector import (
     AnomalyInfo,
     ColumnStats,
     ConstantInfo,
+    DateInfo,
     ImbalanceInfo,
     MissingInfo,
     inspect,
@@ -49,6 +50,7 @@ def test_public_names():
         "AnomalyInfo",
         "ColumnStats",
         "ConstantInfo",
+        "DateInfo",
         "ImbalanceInfo",
         "MissingInfo",
         "__version__",
@@ -94,6 +96,7 @@ def test_inspect_signature():
                 "anomalies",
                 "ignored_columns",
                 "constant_columns",
+                "date_columns",
             ],
         ),
         (ColumnStats, ["column", "mean", "std", "min", "max", "median", "q25", "q75"]),
@@ -101,6 +104,7 @@ def test_inspect_signature():
         (AnomalyInfo, ["column", "row_indices", "method"]),
         (ImbalanceInfo, ["column", "value_counts", "minority_majority_ratio"]),
         (ConstantInfo, ["column", "value", "count", "percentage", "distinct"]),
+        (DateInfo, ["column", "format", "min", "max"]),
     ],
     ids=lambda v: v.__name__ if isinstance(v, type) else "",
 )
@@ -208,6 +212,18 @@ def test_schema_is_shipped_and_valid():
         pytest.param(
             lambda _: inspect(pd.DataFrame({"c": [7] * 200, "q": [0] * 199 + [1]})),
             id="constant-columns",
+        ),
+        pytest.param(
+            lambda _: inspect(
+                pd.DataFrame(
+                    {
+                        "d": ["2024-01-31", "2023-05-01"],
+                        "t": ["2024-01-31T08:00:00+01:00", "2024-01-31T08:00:00Z"],
+                        "x": pd.to_datetime(["2024-01-01", None]),
+                    }
+                )
+            ),
+            id="date-columns",
         ),
     ],
 )

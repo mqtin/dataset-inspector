@@ -325,3 +325,10 @@ def test_cli_constant_column_in_report(tmp_path, capsys):
     csv.write_text("x,c\n1,k\n2,k\n3,k\n")
     main(["--input", str(csv)])
     assert "c: constant – every non-missing value is 'k'" in capsys.readouterr().out
+
+
+def test_cli_date_columns_in_report(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day,x\n31/01/2024,1\n15/03/2023,2\n")
+    main(["--input", str(csv)])
+    assert "day: 2023-03-15 → 2024-01-31  (text, DD/MM/YYYY)" in capsys.readouterr().out

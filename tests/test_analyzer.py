@@ -1,3 +1,5 @@
+import datetime as dt
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,6 +10,7 @@ from dataset_inspector.analyzer import (
     detect_anomalies,
     detect_class_imbalance,
     detect_constant_columns,
+    detect_date_columns,
     detect_duplicates,
     detect_id_columns,
     detect_missing,
@@ -397,3 +400,112 @@ def test_analyze_constant_columns_skip_ignored_columns():
 def test_analyze_invalid_quasi_constant_threshold(value):
     with pytest.raises(ValueError, match="quasi_constant_threshold"):
         analyze(pd.DataFrame({"a": [1, 2]}), quasi_constant_threshold=value)
+
+
+# --- date columns -----------------------------------------------------------
+
+
+def _dates(values):
+    infos = detect_date_columns(pd.DataFrame({"d": values}))
+    return [(i.format, i.min, i.max) for i in infos]
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (["2024-01-05", "2023-12-31", None], ("YYYY-MM-DD", "2023-12-31", "2024-01-05")),
+        (["2024/1/5", "2023/12/31"], ("YYYY/MM/DD", "2023-12-31", "2024-01-05")),
+        (["31/01/2024", "15/03/2023"], ("DD/MM/YYYY", "2023-03-15", "2024-01-31")),
+        (["01/31/2024", "03/15/2023"], ("MM/DD/YYYY", "2023-03-15", "2024-01-31")),
+        (["31-01-2024", "15-03-2023"], ("DD-MM-YYYY", "2023-03-15", "2024-01-31")),
+        (["01-31-2024", "03-15-2023"], ("MM-DD-YYYY", "2023-03-15", "2024-01-31")),
+        (["31.01.2024", "15.03.2023"], ("DD.MM.YYYY", "2023-03-15", "2024-01-31")),
+        (
+            ["2024-01-05 08:15", "2024-01-05T08:15:30.25"],
+            ("YYYY-MM-DD", "2024-01-05T08:15:00", "2024-01-05T08:15:30.250000"),
+        ),
+        (
+            ["31/12/2024 23:59:59", "01/01/2025 00:00"],
+            ("DD/MM/YYYY", "2024-12-31T23:59:59", "2025-01-01T00:00:00"),
+        ),
+    ],
+)
+def test_text_date_formats(values, expected):
+    assert _dates(values) == [expected]
+
+
+def test_dates_written_with_several_time_precisions():
+    values = ["2024-01-05", "2024-01-06 10:00", "2024-01-04T23:59:59.5", "2024-01-05 08:00"]
+    assert _dates(values) == [("YYYY-MM-DD", "2024-01-04T23:59:59.500000", "2024-01-06T10:00:00")]
+
+
+def test_dates_with_hour_only_time_zones():
+    values = ["2024-01-05T10:00+02", "2024-01-05T10:00-03"]
+    assert _dates(values) == [
+        ("YYYY-MM-DD", "2024-01-05T08:00:00+00:00", "2024-01-05T13:00:00+00:00")
+    ]
+
+
+def test_dates_reading_both_ways_are_read_day_first():
+    assert _dates(["01/02/2024", "03/04/2024"]) == [("DD/MM/YYYY", "2024-02-01", "2024-04-03")]
+
+
+def test_times_in_a_time_zone_are_converted_to_utc():
+    values = ["2024-01-05T10:00:00Z", "2024-01-05 12:30+02:00", "2024-01-04T23:00-0100"]
+    assert _dates(values) == [
+        ("YYYY-MM-DD", "2024-01-05T00:00:00+00:00", "2024-01-05T10:30:00+00:00")
+    ]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        ["2024-02-30", "2024-01-01"],  # no such day
+        ["2024-13-01", "2024-01-01"],  # no such month
+        ["2024-01-05 24:00", "2024-01-05 10:00"],  # no such hour
+        ["2024-01-05", "soon"],  # not every value is a date
+        ["2024-01-05", "05/01/2024"],  # two formats
+        ["2024-01-05T10:00Z", "2024-01-05T10:00"],  # local time and UTC
+        ["2024-01-05T10:00:00Z", "2024-01-05T10:00:00"],  # same, read by pandas 1.5 otherwise
+        ["2024-01-05 10:00", "2024-01-05  10:00"],
+        ["2024", "2025"],
+        ["a", "b"],
+        [20240105, 20240106],
+        [None, None],
+    ],
+)
+def test_not_date_columns(values):
+    assert _dates(values) == []
+
+
+def test_datetime_columns():
+    data = pd.DataFrame(
+        {
+            "naive": pd.to_datetime(["2024-01-01 10:00:00", None, "2023-01-01 00:00:00"]),
+            "midnight": pd.to_datetime(["2024-01-01", "2023-01-01", None]),
+            "aware": pd.to_datetime(
+                ["2024-01-01 10:00:00", "2023-06-01 00:00:00", None]
+            ).tz_localize("Europe/Paris"),
+            "python": [dt.date(2024, 1, 1), dt.date(2020, 5, 1), None],
+            "category": pd.Categorical(["2024-01-02", "2024-01-01", "2024-01-02"]),
+        }
+    )
+    assert [(i.column, i.format, i.min, i.max) for i in detect_date_columns(data)] == [
+        ("naive", None, "2023-01-01T00:00:00", "2024-01-01T10:00:00"),
+        ("midnight", None, "2023-01-01", "2024-01-01"),
+        ("aware", None, "2023-06-01T00:00:00+02:00", "2024-01-01T10:00:00+01:00"),
+        ("python", None, "2020-05-01", "2024-01-01"),
+        ("category", "YYYY-MM-DD", "2024-01-01", "2024-01-02"),
+    ]
+
+
+def test_date_columns_left_out_of_class_imbalance():
+    data = pd.DataFrame({"day": ["2024-01-01"] * 9 + ["2024-01-02"], "y": ["a"] * 9 + ["b"]})
+    assert [i.column for i in analyze(data).class_imbalance] == ["y"]
+    assert [i.column for i in analyze(data, target="day").class_imbalance] == ["day"]
+    assert [d.column for d in analyze(data).date_columns] == ["day"]
+
+
+def test_date_columns_skip_ignored_columns():
+    data = pd.DataFrame({"day": ["2024-01-01", "2024-01-02"], "x": [1, 2]})
+    assert analyze(data, ignore_cols=["day"]).date_columns == []

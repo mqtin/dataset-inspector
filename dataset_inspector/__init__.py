@@ -15,6 +15,7 @@ from dataset_inspector.analyzer import (
     AnomalyInfo,
     ColumnStats,
     ConstantInfo,
+    DateInfo,
     ImbalanceInfo,
     MissingInfo,
 )
@@ -27,6 +28,7 @@ __all__ = [
     "AnomalyInfo",
     "ColumnStats",
     "ConstantInfo",
+    "DateInfo",
     "ImbalanceInfo",
     "MissingInfo",
     "__version__",

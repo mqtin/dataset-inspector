@@ -24,6 +24,8 @@ common issues before training ML models.
 - **Duplicate rows** – exact duplicate detection
 - **Identifier columns** – `id`, `user_id`, `userId`… are detected and excluded from duplicates, stats and anomalies
 - **Class imbalance** – minority/majority ratio check for categorical columns
+- **Date columns** – datetime columns and text columns holding dates (`2024-01-31`,
+  `31/01/2024`, `01/31/2024`, `31.01.2024`…) are detected, with their earliest and latest date
 - **Constant columns** – columns with a single value, or where one value makes up at least 99%
   of the non-missing values (quasi-constant): they carry little or no information for a model
 - **Anomaly detection** – IQR or z-score based outlier flagging
@@ -93,7 +95,28 @@ extension does not tell.
 
 JSON and JSON Lines files can be compressed (`data.jsonl.gz`, `.bz2`, `.xz`) and read with
 `--encoding`. A key missing from an object is a missing value. Text is kept as text, as in a CSV
-file: dates are not parsed.
+file: dates written as text are detected (see "Date columns") but not converted.
+
+### Date columns
+
+A column holds dates when its type is a datetime one (Parquet timestamps and dates, a
+`datetime64` column of a DataFrame), or when every non-missing value is text writing a date in
+one of these formats, the same for the whole column:
+
+| Format | Example |
+|---|---|
+| `YYYY-MM-DD` (ISO 8601) | `2024-01-31`, `2024-01-31T08:15:00`, `2024-01-31 08:15:00.250+01:00` |
+| `YYYY/MM/DD` | `2024/01/31`, `2024/1/31 08:15` |
+| `DD/MM/YYYY`, `MM/DD/YYYY` | `31/01/2024`, `01/31/2024 08:15:00` |
+| `DD-MM-YYYY`, `MM-DD-YYYY` | `31-01-2024`, `01-31-2024` |
+| `DD.MM.YYYY` | `31.01.2024 08:15` |
+
+A time may follow the date (`HH:MM`, `HH:MM:SS`, `HH:MM:SS.fraction`); only ISO 8601 dates may
+end with a time zone (`Z`, `+01:00`), and times in a time zone are converted to UTC. When every
+value reads both day first and month first (`01/02/2024`), the column is read **day first**.
+The report gives each date column's format and its earliest and latest date; date columns are
+left out of automatic class-imbalance detection (a date is not a class), unless given as
+`--target`. Ignored columns are not checked.
 
 Nested values (lists and objects in JSON, list and struct columns in Parquet) are compared by
 content to find duplicate rows, and their columns are left out of the class-imbalance check:
@@ -173,6 +196,7 @@ result.duplicate_pairs  # [(first_row, duplicate_row), ...]
 result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
 result.class_imbalance  # [ImbalanceInfo(column='label', value_counts={'a': 9, 'b': 1}, ...)]
 result.ignored_columns  # {'id': 'id-like'}
+result.date_columns  # [DateInfo(column='signup', format='DD/MM/YYYY', min='2021-03-01', max='2024-12-31')]
 result.constant_columns  # [ConstantInfo(column='country', value='FR', count=998, percentage=99.8, distinct=2)]
 result.to_dict()  # plain dict
 result.to_json("report.json")  # strict JSON, also returned as a string
@@ -210,7 +234,8 @@ schema = json.loads(
 Its first key, `schema_version` (currently `2`), changes only when an existing key is changed
 or removed. New keys can appear in a minor release, so ignore the keys you don't know. So can
 new values of the fields that name a choice: an anomaly `method` other than `iqr` and `zscore`,
-an `ignored_columns` reason other than `user` and `id-like`. The schema accepts any text there:
+an `ignored_columns` reason other than `user` and `id-like`, a date `format` not listed in
+"Date columns". The schema accepts any text there:
 handle the values you don't know.
 `NaN` and infinite values are written as `null`. `dtypes` values are pandas dtype names, which
 depend on the installed pandas version.
@@ -222,10 +247,10 @@ to any of the following requires a new major version:
 
 - the command-line options, the `--fail-on` check names and the exit codes (a check added in
   a minor release is part of `--fail-on all`: list the checks to keep a pipeline unchanged);
-- the JSON report keys and their types (see above: new keys and new values of `method` and
-  of the `ignored_columns` reasons can appear in a minor release);
+- the JSON report keys and their types (see above: new keys and new values of `method`, of
+  the `ignored_columns` reasons and of the date `format` can appear in a minor release);
 - the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
-  `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `ConstantInfo`,
+  `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `ConstantInfo`, `DateInfo`,
   `__version__`): their parameters, fields and methods;
 - the row-numbering convention (0-based, header excluded);
 - the exception types raised by `inspect()` and the `AnalysisResult` methods, and the category

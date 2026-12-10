@@ -91,5 +91,6 @@
       "count": 1
     }
   ],
-  "constant_columns": []
+  "constant_columns": [],
+  "date_columns": []
 }
