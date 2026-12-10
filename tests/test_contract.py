@@ -77,6 +77,7 @@ def test_inspect_signature():
         ("iqr_factor", kw, 1.5),
         ("z_threshold", kw, 3.0),
         ("quasi_constant_threshold", kw, 0.99),
+        ("date_order", kw, "dmy"),
         ("sep", kw, ","),
         ("encoding", kw, "utf-8"),
         ("format", kw, None),
@@ -109,7 +110,7 @@ def test_inspect_signature():
         (AnomalyInfo, ["column", "row_indices", "method"]),
         (ImbalanceInfo, ["column", "value_counts", "minority_majority_ratio"]),
         (ConstantInfo, ["column", "value", "count", "percentage", "distinct"]),
-        (DateInfo, ["column", "format", "min", "max"]),
+        (DateInfo, ["column", "format", "min", "max", "ambiguous"]),
         (CategoricalStats, ["column", "count", "distinct", "top_values"]),
     ],
     ids=lambda v: v.__name__ if isinstance(v, type) else "",
@@ -156,6 +157,7 @@ def test_cli_options():
         "--iqr-factor",
         "--z-threshold",
         "--quasi-constant-threshold",
+        "--date-order",
         "--ignore-cols",
         "--duplicate-cols",
         "--keep-id-cols",
@@ -227,8 +229,10 @@ def test_schema_is_shipped_and_valid():
                         "d": ["2024-01-31", "2023-05-01"],
                         "t": ["2024-01-31T08:00:00+01:00", "2024-01-31T08:00:00Z"],
                         "x": pd.to_datetime(["2024-01-01", None]),
+                        "a": ["01/02/2024", "03/04/2024"],  # ambiguous
                     }
-                )
+                ),
+                date_order="mdy",
             ),
             id="date-columns",
         ),

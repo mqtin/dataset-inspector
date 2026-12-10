@@ -10,6 +10,8 @@ import warnings
 from dataset_inspector import __version__
 from dataset_inspector.analyzer import (
     CHECKS,
+    DATE_ORDERS,
+    DEFAULT_DATE_ORDER,
     DEFAULT_ENCODING,
     DEFAULT_IMBALANCE_THRESHOLD,
     DEFAULT_IQR_FACTOR,
@@ -200,6 +202,14 @@ def build_parser() -> argparse.ArgumentParser:
         f"(default: {DEFAULT_QUASI_CONSTANT_THRESHOLD}).",
     )
     parser.add_argument(
+        "--date-order",
+        choices=DATE_ORDERS,
+        default=DEFAULT_DATE_ORDER,
+        help="How to read a column of dates that read both day first and month first, "
+        "like 01/02/2024: dmy (day first) or mdy (month first) "
+        f"(default: {DEFAULT_DATE_ORDER}).",
+    )
+    parser.add_argument(
         "--ignore-cols",
         default="",
         metavar="COLS",
@@ -322,6 +332,7 @@ def main(argv: list[str] | None = None) -> None:
                 z_threshold=args.z_threshold,
                 quasi_constant_threshold=args.quasi_constant_threshold,
                 duplicate_cols=duplicate_cols or None,
+                date_order=args.date_order,
             )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)

@@ -166,3 +166,17 @@ def test_inspect_quasi_constant_threshold():
     assert inspect(df).constant_columns == []
     (info,) = inspect(df, quasi_constant_threshold=0.9).constant_columns
     assert (info.column, info.percentage, info.distinct) == ("q", 90.0, 2)
+
+
+def test_inspect_date_order(tmp_path):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day\n01/02/2024\n03/04/2024\n")
+    (info,) = inspect(csv, date_order="mdy").date_columns
+    assert (info.format, info.min, info.max, info.ambiguous) == (
+        "MM/DD/YYYY",
+        "2024-01-02",
+        "2024-03-04",
+        True,
+    )
+    with pytest.raises(ValueError, match="date_order"):
+        inspect(csv, date_order="ydm")

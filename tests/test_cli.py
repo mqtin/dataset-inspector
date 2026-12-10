@@ -334,6 +334,38 @@ def test_cli_date_columns_in_report(tmp_path, capsys):
     assert "day: 2023-03-15 → 2024-01-31  (text, DD/MM/YYYY)" in capsys.readouterr().out
 
 
+def test_cli_ambiguous_dates_in_report(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day,x\n01/02/2024,1\n03/04/2024,2\n")
+    main(["--input", str(csv)])
+    out = capsys.readouterr().out
+    assert "day: 2024-02-01 → 2024-04-03  (text, DD/MM/YYYY)" in out
+    assert "ambiguous: every value also reads as MM/DD/YYYY; set the date order with" in out
+
+
+def test_cli_date_order(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day,x\n01/02/2024,1\n03/04/2024,2\n")
+    out_path = tmp_path / "r.json"
+    main(["--input", str(csv), "--date-order", "mdy", "--json", str(out_path)])
+    assert "day: 2024-01-02 → 2024-03-04  (text, MM/DD/YYYY)" in capsys.readouterr().out
+    [info] = json.loads(out_path.read_text())["date_columns"]
+    assert (info["format"], info["ambiguous"]) == ("MM/DD/YYYY", True)
+
+
+def test_cli_unambiguous_dates_have_no_note(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day,x\n31/01/2024,1\n15/03/2023,2\n")
+    main(["--input", str(csv)])
+    assert "ambiguous" not in capsys.readouterr().out
+
+
+def test_cli_invalid_date_order(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--date-order", "ymd"])
+    assert exc.value.code == 2
+
+
 def test_cli_duplicate_cols(tmp_path, capsys):
     csv = tmp_path / "d.csv"
     csv.write_text("user,day,v\n1,a,1\n2,a,2\n1,a,3\n")

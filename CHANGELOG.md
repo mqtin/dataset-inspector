@@ -22,8 +22,13 @@ uses [Semantic Versioning](https://semver.org/).
   `MM/DD/YYYY`, `DD-MM-YYYY`, `MM-DD-YYYY`, `DD.MM.YYYY`, each with an optional time), are
   reported with their earliest and latest date in a "Date Columns" section, in
   `AnalysisResult.date_columns` (a list of the new `DateInfo`: `column`, `format`, `min`,
-  `max`) and in the `date_columns` key of the JSON report. Values that read both day first and
-  month first are read day first. See "Date columns" in the README.
+  `max`, `ambiguous`) and in the `date_columns` key of the JSON report. See "Date columns" in
+  the README.
+- `--date-order {dmy,mdy}` (and `date_order=` in `inspect()`), default `dmy`: how to read a date
+  column whose every value reads both day first and month first (`01/02/2024`), giving other
+  dates. Such a column is flagged as ambiguous in the report and has `DateInfo.ambiguous` (the
+  `ambiguous` key in the JSON report) set to true. Dotted dates (`DD.MM.YYYY`) are always read
+  day first.
 - `--duplicate-cols COLS` (and `duplicate_cols=` in `inspect()`): find duplicate rows on these
   columns only, rows with the same values in them whatever their other columns. They cannot be
   in `--ignore-cols`, and are compared even when they look like identifiers. The report and the
