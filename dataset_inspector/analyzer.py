@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 2
 
 # Checks accepted by ``AnalysisResult.failed_checks()`` and the CLI's --fail-on.
-CHECKS = ("missing", "duplicates", "imbalance", "anomalies")
+CHECKS = ("missing", "duplicates", "imbalance", "anomalies", "constant")
 
 
 # ---------------------------------------------------------------------------
@@ -46,6 +46,18 @@ class ColumnStats:
     median: float
     q25: float
     q75: float
+
+
+@dataclass
+class CategoricalStats:
+    """Descriptive statistics for a text, categorical or boolean column."""
+
+    column: str
+    count: int  # non-missing values
+    distinct: int  # distinct non-missing values
+    # The most frequent values (at most TOP_VALUES) -> count, most frequent first. Values
+    # are written as text; values of different types with the same text get their type.
+    top_values: dict[str, int]
 
 
 @dataclass
@@ -77,6 +89,32 @@ class ImbalanceInfo:
     minority_majority_ratio: float  # rounded to 4 decimals
 
 
+@dataclass
+class ConstantInfo:
+    """A column whose non-missing values are all, or nearly all, the same value."""
+
+    column: str
+    value: str  # the most frequent value, as text
+    count: int  # rows holding it
+    percentage: float  # its share of the non-missing values, rounded to 2 decimals
+    distinct: int  # distinct non-missing values: 1 when the column is constant
+
+
+@dataclass
+class DateInfo:
+    """A column holding dates: a datetime column, or text that reads as dates."""
+
+    column: str
+    # How the text writes the date: "YYYY-MM-DD", "DD/MM/YYYY"… (an optional time may
+    # follow); None for a column that already holds dates (datetime dtype).
+    format: str | None
+    min: str  # earliest date, ISO 8601: "2024-01-31", or "2024-01-31T08:15:00" with a time
+    max: str  # latest date, same form
+    # Every value also reads with day and month swapped ("01/02/2024"), giving other
+    # dates: the column was read in the order set by ``date_order``.
+    ambiguous: bool = False
+
+
 def _check_percentage(name: str, value: float) -> None:
     if not 0 <= value <= 100:
         raise ValueError(f"{name} must be a percentage in [0, 100], got {value}")
@@ -101,6 +139,11 @@ class AnalysisResult:
     class_imbalance: list[ImbalanceInfo] = field(default_factory=list)
     anomalies: list[AnomalyInfo] = field(default_factory=list)
     ignored_columns: dict[str, str] = field(default_factory=dict)  # column -> reason
+    constant_columns: list[ConstantInfo] = field(default_factory=list)
+    date_columns: list[DateInfo] = field(default_factory=list)
+    # Columns compared to find duplicate rows; None: every column that is not ignored
+    duplicate_cols: list[str] | None = None
+    categorical_stats: list[CategoricalStats] = field(default_factory=list)
 
     # ----- convenience helpers ----- #
     def print_report(self, file: TextIO | None = None) -> None:
@@ -131,8 +174,9 @@ class AnalysisResult:
         """Return the checks among *checks* that found an issue.
 
         *checks* is one name or several among ``"missing"``, ``"duplicates"``,
-        ``"imbalance"`` and ``"anomalies"`` (default: all of them).  The result keeps
-        that canonical order, so ``result.failed_checks() == []`` means a clean dataset::
+        ``"imbalance"``, ``"anomalies"`` and ``"constant"`` (default: all of them).
+        The result keeps that canonical order, so ``result.failed_checks() == []``
+        means a clean dataset::
 
             >>> result.failed_checks(["missing", "duplicates"])
             ['duplicates']
@@ -160,6 +204,7 @@ class AnalysisResult:
             "duplicates": _above(self.duplicate_row_count, self.shape[0], max_duplicates),
             "imbalance": bool(self.class_imbalance),
             "anomalies": bool(self.anomalies),
+            "constant": bool(self.constant_columns),
         }
         return [c for c in CHECKS if c in names and found[c]]
 
@@ -182,6 +227,10 @@ class AnalysisResult:
             "duplicate_pairs": self.duplicate_pairs,
             "class_imbalance": [vars(i) for i in self.class_imbalance],
             "anomalies": [{**vars(a), "count": len(a.row_indices)} for a in self.anomalies],
+            "constant_columns": [vars(c) for c in self.constant_columns],
+            "date_columns": [vars(d) for d in self.date_columns],
+            "duplicate_cols": self.duplicate_cols,
+            "categorical_stats": [vars(c) for c in self.categorical_stats],
         }
 
 
@@ -398,6 +447,8 @@ DEFAULT_IMBALANCE_THRESHOLD = 0.4
 DEFAULT_MAX_CATEGORIES = 20
 DEFAULT_IQR_FACTOR = 1.5
 DEFAULT_Z_THRESHOLD = 3.0
+DEFAULT_QUASI_CONSTANT_THRESHOLD = 0.99
+TOP_VALUES = 5  # most frequent values listed per categorical column
 
 _ID_EXACT_NAMES = {"id", "uuid", "guid", "index", "key"}
 
@@ -581,6 +632,321 @@ def _content_codes(s: pd.Series) -> np.ndarray:
     return codes
 
 
+def _value_text(value: Any) -> str:
+    """Return a value as text: ``str()``, or its content for a nested value."""
+    return str(value) if _is_hashable(value) else _content_text(value)
+
+
+def _value_counts(s: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    """Count the non-missing values of *s*: (distinct values, their counts).
+
+    Two arrays, most frequent value first; values with the same count keep the
+    order in which they first appear.  Counts are exact: nested values (lists,
+    dicts, arrays) are compared by content, and text is compared whole, NUL
+    characters included.
+    """
+    if _has_unhashable(s) or _has_nul_text(s):
+        codes = _content_codes(s)
+        present = codes >= 0
+        codes = codes[present]
+        counts = np.bincount(codes)
+        # Codes are numbered in order of first appearance: np.unique() finds them.
+        _, first = np.unique(codes, return_index=True)
+        values = s.to_numpy(dtype=object)[present][first]
+        order = np.argsort(-counts, kind="stable")
+        return values[order], counts[order].astype(np.int64)
+    vc = s.value_counts(sort=False, dropna=True)
+    vc = vc[vc > 0]  # a categorical column counts its unused categories too
+    vc = vc.sort_values(ascending=False, kind="stable")
+    return vc.index.to_numpy(dtype=object), vc.to_numpy(dtype=np.int64)
+
+
+# Value counts by column, shared by the checks that need them (see _cached_value_counts).
+ValueCountsCache = dict[Any, tuple[np.ndarray, np.ndarray]]
+
+
+def _cached_value_counts(
+    col: Any, s: pd.Series, cache: ValueCountsCache | None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return :func:`_value_counts` of column *col*, kept in *cache* when given.
+
+    The cache is keyed by column name: give it only for one DataFrame, whose
+    column names are unique.
+    """
+    if cache is None:
+        return _value_counts(s)
+    if col not in cache:
+        cache[col] = _value_counts(s)
+    return cache[col]
+
+
+def detect_constant_columns(
+    df: pd.DataFrame,
+    threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
+    target: str | None = None,
+    cache: ValueCountsCache | None = None,
+) -> list[ConstantInfo]:
+    """Return the constant and quasi-constant columns of *df*.
+
+    A column is constant when its non-missing values are all the same, and
+    quasi-constant when its most frequent value makes up at least *threshold*
+    (a ratio in (0, 1]) of its non-missing values.  Missing values are not
+    counted, and a column with fewer than two non-missing values is skipped.
+    The *target* column is reported only when it is constant: a rare class is
+    class imbalance, reported as such.
+    """
+    results: list[ConstantInfo] = []
+    for col, s in df.items():
+        values, counts = _cached_value_counts(col, s, cache)
+        total = int(counts.sum())
+        if total < 2:
+            continue
+        top = int(counts[0])
+        if len(counts) > 1 and (col == target or top < threshold * total):
+            continue
+        results.append(
+            ConstantInfo(
+                column=str(col),
+                value=_value_text(values[0]),
+                count=top,
+                percentage=round(top / total * 100, 2),
+                distinct=len(counts),
+            )
+        )
+    return results
+
+
+DATE_ORDERS = ("dmy", "mdy")  # how to read a date column that reads both ways
+DEFAULT_DATE_ORDER = "dmy"
+
+# Dates written as text. Each format is (name, regex of the date, day group, month group);
+# a time may follow, after "T" or a space: HH:MM, HH:MM:SS, HH:MM:SS.fraction.  Only ISO 8601
+# dates may end with a time zone: Z, +HH, +HHMM or +HH:MM.
+_TIME_RE = r"(?:[T ](?P<H>\d{1,2}):(?P<M>\d{2})(?::(?P<S>\d{2})(?:[.,](?P<F>\d{1,9}))?)?)?"
+_TZ_RE = r"(?P<tz>Z|[+-]\d{2}(?::?\d{2})?)?"
+_DATE_FORMATS: tuple[tuple[str, str, str, str], ...] = (
+    ("YYYY-MM-DD", r"(?P<Y>\d{4})-(?P<a>\d{2})-(?P<b>\d{2})" + _TIME_RE + _TZ_RE, "b", "a"),
+    ("YYYY/MM/DD", r"(?P<Y>\d{4})/(?P<a>\d{1,2})/(?P<b>\d{1,2})" + _TIME_RE, "b", "a"),
+    # Day first, then month first: a column that reads both ways is read day first
+    # (date_order "dmy"); SWAPPED_DATE_FORMATS gives the order for "mdy".
+    ("DD/MM/YYYY", r"(?P<a>\d{1,2})/(?P<b>\d{1,2})/(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
+    ("MM/DD/YYYY", r"(?P<a>\d{1,2})/(?P<b>\d{1,2})/(?P<Y>\d{4})" + _TIME_RE, "b", "a"),
+    ("DD-MM-YYYY", r"(?P<a>\d{1,2})-(?P<b>\d{1,2})-(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
+    ("MM-DD-YYYY", r"(?P<a>\d{1,2})-(?P<b>\d{1,2})-(?P<Y>\d{4})" + _TIME_RE, "b", "a"),
+    ("DD.MM.YYYY", r"(?P<a>\d{1,2})\.(?P<b>\d{1,2})\.(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
+)
+_DATE_PATTERNS = {name: re.compile(regex) for name, regex, _, _ in _DATE_FORMATS}
+# Formats that write the same text: a column reading in both gives different dates.  Dotted
+# dates (DD.MM.YYYY) are written day first only, so they are never ambiguous.
+SWAPPED_DATE_FORMATS = {
+    "DD/MM/YYYY": "MM/DD/YYYY",
+    "MM/DD/YYYY": "DD/MM/YYYY",
+    "DD-MM-YYYY": "MM-DD-YYYY",
+    "MM-DD-YYYY": "DD-MM-YYYY",
+}
+
+
+def _formats_in_order(date_order: str) -> tuple[tuple[str, str, str, str], ...]:
+    """Return the date formats in the order they are tried for *date_order*."""
+    if date_order == "dmy":
+        return _DATE_FORMATS
+    by_name = {f[0]: f for f in _DATE_FORMATS}
+    return tuple(by_name[SWAPPED_DATE_FORMATS.get(f[0], f[0])] for f in _DATE_FORMATS)
+
+
+_STRPTIME_DATES = {
+    "YYYY-MM-DD": "%Y-%m-%d",
+    "YYYY/MM/DD": "%Y/%m/%d",
+    "DD/MM/YYYY": "%d/%m/%Y",
+    "MM/DD/YYYY": "%m/%d/%Y",
+    "DD-MM-YYYY": "%d-%m-%Y",
+    "MM-DD-YYYY": "%m-%d-%Y",
+    "DD.MM.YYYY": "%d.%m.%Y",
+}
+_DATE_SAMPLE = 100  # values tried before reading a whole text column as dates
+
+
+def _parse_dates(parts: pd.DataFrame, day: str, month: str) -> pd.Series | None:
+    """Build timestamps from the groups of a date regex, or None if one is not a date."""
+    numbers = {
+        "year": parts["Y"],
+        "month": parts[month],
+        "day": parts[day],
+        "hour": parts["H"],
+        "minute": parts["M"],
+        "second": parts["S"],
+    }
+    frame = pd.DataFrame({k: v.fillna("0").astype("int64") for k, v in numbers.items()})
+    if (frame["hour"] > 23).any() or (frame["minute"] > 59).any() or (frame["second"] > 59).any():
+        return None
+    stamps = pd.to_datetime(frame, errors="coerce")  # NaT for 31/02, a month 13…
+    if stamps.isna().any():
+        return None
+    nanoseconds = parts["F"].fillna("").str.ljust(9, "0").astype("int64")
+    stamps = stamps + pd.to_timedelta(nanoseconds, unit="ns")
+    if "tz" not in parts:
+        return stamps
+    tz = parts["tz"]
+    if tz.isna().all():
+        return stamps
+    if tz.isna().any():
+        return None  # local times mixed with times in a time zone: no single timeline
+    digits = tz.str.replace(":", "", regex=False).str.slice(1).str.ljust(4, "0")
+    minutes = digits.str.slice(0, 2).astype("int64") * 60 + digits.str.slice(2).astype("int64")
+    sign = tz.str.slice(0, 1).map({"-": -1}).fillna(1).astype("int64")
+    utc = stamps - pd.to_timedelta(sign * minutes.where(tz != "Z", 0), unit="m")
+    return utc.dt.tz_localize("UTC")
+
+
+def _strptime_format(name: str, match: re.Match[str]) -> tuple[str, bool]:
+    """Return the strptime format of the value *match* matched, and whether it has a zone."""
+    fmt = _STRPTIME_DATES[name]
+    text = match.string
+    if match.group("H") is not None:
+        fmt += text[match.start("H") - 1] + "%H:%M"  # "T" or " " before the time
+        if match.group("S") is not None:
+            fmt += ":%S"
+            if match.group("F") is not None:
+                fmt += text[match.start("F") - 1] + "%f"  # "." or ","
+    aware = "tz" in match.re.groupindex and match.group("tz") is not None
+    return fmt + ("%z" if aware else ""), aware
+
+
+def _read_dates(
+    values: pd.Series, first: re.Match[str], name: str, regex: str, day: str, month: str
+) -> pd.Series | None:
+    """Read every value of *values* as a date in the format *name*, or return None.
+
+    The values all match *regex* (*first* is the match of the first one), and
+    all have a time zone or none has.  Fast path: pandas parses the values
+    written like the first one (same time precision) with a strptime format.
+    The others, if any, are read from the groups of *regex*.
+    """
+    fmt, aware = _strptime_format(name, first)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            stamps = pd.to_datetime(values, format=fmt, errors="coerce", utc=aware)
+    except (ValueError, TypeError, OverflowError):
+        dtype = "datetime64[ns, UTC]" if aware else "datetime64[ns]"
+        stamps = pd.Series(pd.NaT, index=values.index, dtype=dtype)
+    rest = stamps.isna().to_numpy()
+    if not rest.any():
+        return stamps
+    parts = values[rest].str.extract(f"^{regex}$")
+    others = _parse_dates(parts, day, month)
+    if others is None:
+        return None  # 31/02, 25:00…
+    dates: pd.Series = pd.concat([stamps[~rest], others])
+    return dates
+
+
+def _reads_swapped(matches: list[re.Match[str]]) -> bool:
+    """Tell whether dates whose day and month are groups ``a`` and ``b`` also read with
+    the two swapped, giving other dates: both at most 12, and different for one value."""
+    pairs = [(int(m.group("a")), int(m.group("b"))) for m in matches]
+    return all(a <= 12 and b <= 12 for a, b in pairs) and any(a != b for a, b in pairs)
+
+
+def _text_dates(s: pd.Series, date_order: str) -> tuple[str, pd.Series, bool] | None:
+    """Read a text column as dates: (format name, dates of its distinct values, whether
+    it is ambiguous), or None.
+
+    Every non-missing value must be a date written in the same format.  A column that
+    reads both day first and month first is read in *date_order*, and is ambiguous.
+    """
+    values = s.dropna().astype(object)  # categorical and string dtypes too
+    if not len(values) or pd.api.types.infer_dtype(values, skipna=False) != "string":
+        return None
+    sample = values.iloc[:_DATE_SAMPLE]
+    deduplicated = False
+    for name, regex, day, month in _formats_in_order(date_order):
+        pattern = _DATE_PATTERNS[name]
+        if not all(pattern.fullmatch(v) for v in sample):
+            continue
+        if not deduplicated:
+            # Dates repeat: read each text once. dict keys compare text whole (pandas
+            # < 3.1 stops at a NUL character).
+            values = pd.Series(list(dict.fromkeys(values)), dtype=object)
+            deduplicated = True
+        # Every value is checked here, not left to pandas: pandas 1.5 parses ISO
+        # 8601 text that does not match the format exactly (no time zone…).
+        matches = [pattern.fullmatch(v) for v in values]
+        if not all(matches):
+            continue
+        if "tz" in pattern.groupindex and len({m.group("tz") is None for m in matches if m}) > 1:
+            continue  # local times mixed with times in a time zone: no single timeline
+        first = matches[0]
+        assert first is not None
+        stamps = _read_dates(values, first, name, regex, day, month)
+        if stamps is not None:
+            ambiguous = name in SWAPPED_DATE_FORMATS and _reads_swapped([m for m in matches if m])
+            return name, stamps, ambiguous
+    return None
+
+
+def _date_text(stamp: pd.Timestamp, with_time: bool) -> str:
+    return stamp.isoformat() if with_time else stamp.date().isoformat()
+
+
+def detect_date_columns(df: pd.DataFrame, date_order: str = DEFAULT_DATE_ORDER) -> list[DateInfo]:
+    """Return the columns of *df* that hold dates, with their earliest and latest date.
+
+    A column holds dates when its dtype is a datetime one, when it holds Python
+    dates or datetimes, or when every non-missing value is text writing a date in
+    one of the supported formats: ``YYYY-MM-DD`` (ISO 8601, with an optional time
+    zone), ``YYYY/MM/DD``, ``DD/MM/YYYY``, ``MM/DD/YYYY``, ``DD-MM-YYYY``,
+    ``MM-DD-YYYY`` and ``DD.MM.YYYY``, each optionally followed by a time.  When
+    every value reads both day first and month first, giving other dates
+    (``01/02/2024``), the column is read in *date_order*: ``"dmy"`` (day first, the
+    default) or ``"mdy"`` (month first), and its ``DateInfo.ambiguous`` is true.
+    Dotted dates are always read day first.  Times in a time zone are converted to
+    UTC.
+    """
+    _check_date_order(date_order)
+    results: list[DateInfo] = []
+    for col, s in df.items():
+        fmt: str | None = None
+        ambiguous = False
+        if pd.api.types.is_datetime64_any_dtype(s):
+            stamps = s.dropna()
+        elif pd.api.types.is_object_dtype(s) and pd.api.types.infer_dtype(s, skipna=True) in (
+            "datetime",
+            "datetime64",
+            "date",
+        ):
+            try:
+                stamps = pd.to_datetime(s.dropna())
+            except (ValueError, TypeError):  # times in several time zones
+                try:
+                    stamps = pd.to_datetime(s.dropna(), utc=True)
+                except (ValueError, TypeError):
+                    continue
+        else:
+            found = _text_dates(s, date_order) if not _has_unhashable(s) else None
+            if found is None:
+                continue
+            fmt, stamps, ambiguous = found
+        if not len(stamps):
+            continue
+        with_time = stamps.dt.tz is not None or bool((stamps != stamps.dt.normalize()).any())
+        results.append(
+            DateInfo(
+                column=str(col),
+                format=fmt,
+                min=_date_text(stamps.min(), with_time),
+                max=_date_text(stamps.max(), with_time),
+                ambiguous=ambiguous,
+            )
+        )
+    return results
+
+
+def _check_date_order(date_order: str) -> None:
+    if date_order not in DATE_ORDERS:
+        raise ValueError(f"date_order must be one of {', '.join(DATE_ORDERS)}, got {date_order!r}")
+
+
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
     """Compute descriptive statistics for every numeric column."""
     stats: list[ColumnStats] = []
@@ -601,6 +967,29 @@ def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
                 median=float(s.median()),
                 q25=float(s.quantile(0.25)),
                 q75=float(s.quantile(0.75)),
+            )
+        )
+    return stats
+
+
+def compute_categorical_stats(
+    df: pd.DataFrame, cache: ValueCountsCache | None = None
+) -> list[CategoricalStats]:
+    """Compute value counts for every text, categorical and boolean column.
+
+    Each column gets its count of non-missing values, of distinct values, and
+    its :data:`TOP_VALUES` most frequent values (ties: first seen first).
+    """
+    stats: list[CategoricalStats] = []
+    for col, s in df.select_dtypes(include=["object", "string", "category", "bool"]).items():
+        values, counts = _cached_value_counts(col, s, cache)
+        top = (int(n) for n in counts[:TOP_VALUES])
+        stats.append(
+            CategoricalStats(
+                column=str(col),
+                count=int(counts.sum()),
+                distinct=len(counts),
+                top_values=dict(zip(_class_labels(values[:TOP_VALUES]), top, strict=True)),
             )
         )
     return stats
@@ -657,7 +1046,7 @@ def _class_labels(classes: Iterable[Any]) -> list[str]:
     its type name, ``"1 (int)"`` and ``"1 (str)"``, so that no count is lost.
     """
     values = list(classes)
-    texts = [str(v) for v in values]
+    texts = [_value_text(v) for v in values]
     shared = {t for t, n in Counter(texts).items() if n > 1}
     labels: list[str] = []
     seen: set[str] = set()
@@ -775,27 +1164,44 @@ def analyze(
     max_categories: int = DEFAULT_MAX_CATEGORIES,
     iqr_factor: float = DEFAULT_IQR_FACTOR,
     z_threshold: float = DEFAULT_Z_THRESHOLD,
+    quasi_constant_threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
+    duplicate_cols: list[str] | None = None,
+    date_order: str = DEFAULT_DATE_ORDER,
 ) -> AnalysisResult:
     """Run the full analysis pipeline on *df* and return an ``AnalysisResult``.
 
     Columns in *ignore_cols*, plus identifier-like columns when
     *auto_ignore_ids* is true, are excluded from duplicate detection,
-    statistics, anomaly detection and automatic class-imbalance detection.
+    statistics, anomaly detection, automatic class-imbalance detection and the
+    constant-column check.
     They are still listed in dtypes and checked for missing values.
+
+    *duplicate_cols* restricts duplicate detection to these columns: rows are
+    duplicates when they have the same values in them, whatever their other
+    columns.  They cannot be in *ignore_cols*, and are not ignored when they
+    look like identifiers (a repeated key is a duplicate).  ``None`` or an empty
+    list compares every column that is not ignored.
 
     Columns holding nested values (lists, objects, as read from JSON or Parquet)
     are compared by content for duplicate detection and left out of class
-    imbalance; *target* cannot be one of them.
+    imbalance and categorical statistics; *target* cannot be one of them.
+    Columns holding dates (see :func:`detect_date_columns`) are left out of
+    categorical statistics and automatic class-imbalance detection.  A column
+    of dates that read both day first and month first (``01/02/2024``) is read
+    in *date_order*: ``"dmy"`` (day first, the default) or ``"mdy"``.
 
     Thresholds: a class is imbalanced when minority/majority count ratio is
     below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
     considers text/categorical columns with at most *max_categories* distinct
     values; IQR outliers fall outside ``[Q1 - k*IQR, Q3 + k*IQR]`` with
-    k = *iqr_factor*; z-score outliers have ``|z| > z_threshold``.
+    k = *iqr_factor*; z-score outliers have ``|z| > z_threshold``; a column is
+    quasi-constant when its most frequent value makes up at least
+    *quasi_constant_threshold* (0 < t <= 1) of its non-missing values.
 
     Repeated column names (same text) are made unique as pandas does for a CSV
     header (``a``, ``a.1``…, see :func:`unique_column_names`), with a
-    ``UserWarning``: *target* and *ignore_cols* name the first such column.
+    ``UserWarning``: *target*, *ignore_cols* and *duplicate_cols* name the first
+    such column.
     """
     if not 0 < imbalance_threshold <= 1:
         raise ValueError(f"imbalance_threshold must be in (0, 1], got {imbalance_threshold}")
@@ -805,6 +1211,11 @@ def analyze(
         raise ValueError(f"iqr_factor must be > 0, got {iqr_factor}")
     if z_threshold <= 0:
         raise ValueError(f"z_threshold must be > 0, got {z_threshold}")
+    if not 0 < quasi_constant_threshold <= 1:
+        raise ValueError(
+            f"quasi_constant_threshold must be in (0, 1], got {quasi_constant_threshold}"
+        )
+    _check_date_order(date_order)
     logger.info("Starting analysis …")
     names, renames = unique_column_names(df.columns)
     if renames:
@@ -819,6 +1230,15 @@ def analyze(
         raise ValueError(f"Target column not found in dataset: {target}")
     if target is not None and target in (ignore_cols or []):
         raise ValueError(f"Target column cannot be ignored: {target}")
+    subset = list(dict.fromkeys(duplicate_cols or []))  # without repeats, in order
+    unknown = [c for c in subset if c not in df.columns]
+    if unknown:
+        raise ValueError(
+            f"Columns to compare for duplicates not found in dataset: {', '.join(unknown)}"
+        )
+    clash = [c for c in subset if c in (ignore_cols or [])]
+    if clash:
+        raise ValueError(f"Columns to compare for duplicates cannot be ignored: {', '.join(clash)}")
     ignored: dict[Any, str] = {}  # column, as named in df -> reason
     unknown = [c for c in ignore_cols or [] if c not in df.columns]
     if unknown:
@@ -827,7 +1247,7 @@ def analyze(
         ignored[col] = "user"
     if auto_ignore_ids:
         for col in detect_id_columns(df):
-            if col != target:
+            if col != target and col not in subset:
                 ignored.setdefault(col, "id-like")
     if ignored:
         logger.info("Ignoring columns: %s", ignored)
@@ -840,7 +1260,12 @@ def analyze(
         raise ValueError(f"Target column contains nested values (lists or objects): {target}")
     if nested:
         logger.info("Columns with nested values: %s", nested)
-    dup_count, dup_pairs = detect_duplicates(work)
+    date_columns = detect_date_columns(work, date_order=date_order)
+    value_counts: ValueCountsCache = {}  # computed once for constant and categorical columns
+    # Dates are not classes: left out of automatic class-imbalance detection.
+    dates = {d.column for d in date_columns}
+    not_classes = set(nested) | (dates - {target})
+    dup_count, dup_pairs = detect_duplicates(work.loc[:, subset] if subset else work)
     # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
     with np.errstate(invalid="ignore", divide="ignore"):
         basic_stats = compute_basic_stats(work)
@@ -855,11 +1280,20 @@ def analyze(
         duplicate_row_count=dup_count,
         duplicate_pairs=dup_pairs,
         class_imbalance=detect_class_imbalance(
-            work.drop(columns=nested),
+            work.loc[:, [str(c) not in not_classes for c in work.columns]],
             target=target,
             threshold=imbalance_threshold,
             max_categories=max_categories,
         ),
         anomalies=anomalies,
         ignored_columns={str(c): reason for c, reason in ignored.items()},
+        constant_columns=detect_constant_columns(
+            work, threshold=quasi_constant_threshold, target=target, cache=value_counts
+        ),
+        date_columns=date_columns,
+        duplicate_cols=[str(c) for c in subset] or None,
+        categorical_stats=compute_categorical_stats(
+            work.loc[:, [c not in nested and str(c) not in dates for c in work.columns]],
+            cache=value_counts,
+        ),
     )

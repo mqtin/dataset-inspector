@@ -8,10 +8,15 @@ import os
 import sys
 from typing import Any, TextIO
 
-from dataset_inspector.analyzer import AnalysisResult
+from dataset_inspector.analyzer import SWAPPED_DATE_FORMATS, AnalysisResult
 
 SEPARATOR = "─" * 60
 MAX_LISTED = 10  # items listed per section in the terminal; JSON has them all
+MAX_VALUE_WIDTH = 40  # longer values are cut in the terminal; JSON has them whole
+
+
+def _shorten(text: str, width: int = MAX_VALUE_WIDTH) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 # ---------------------------------------------------------------------------
@@ -66,7 +71,7 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     for col, dtype in result.dtypes.items():
         p(f"    • {col}: {dtype}")
     if result.ignored_columns:
-        p("  Ignored columns (excluded from duplicates, stats, anomalies, imbalance):")
+        p("  Ignored columns (excluded from duplicates, stats, anomalies, imbalance, constant):")
         for col, reason in result.ignored_columns.items():
             label = "identifier-like" if reason == "id-like" else "--ignore-cols"
             p(f"    • {col} ({label})")
@@ -79,6 +84,30 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
             p(f"    mean={s.mean:.4f}  std={s.std:.4f}  min={s.min:.4f}  max={s.max:.4f}")
             p(f"    q25={s.q25:.4f}  median={s.median:.4f}  q75={s.q75:.4f}")
 
+    # --- Categorical stats ---
+    if result.categorical_stats:
+        p(_header("Categorical Statistics (text, categorical, boolean columns)"))
+        for cs in result.categorical_stats:
+            p(f"  {BOLD}{cs.column}{RESET}")
+            p(f"    count={cs.count}  distinct={cs.distinct}")
+            if cs.top_values:
+                top = ", ".join(f"{_shorten(v)} ({n})" for v, n in cs.top_values.items())
+                more = cs.distinct - len(cs.top_values)
+                p(f"    top: {top}{f', … and {more} more' if more > 0 else ''}")
+
+    # --- Dates ---
+    if result.date_columns:
+        p(_header("Date Columns"))
+        for d in result.date_columns:
+            kind = "datetime column" if d.format is None else f"text, {d.format}"
+            p(f"  {BOLD}{d.column}{RESET}: {d.min} → {d.max}  ({kind})")
+            if d.ambiguous and d.format is not None:
+                other = SWAPPED_DATE_FORMATS.get(d.format, "the other order")
+                p(
+                    f"    {YELLOW}ambiguous: every value also reads as {other}; "
+                    f"set the date order with --date-order{RESET}"
+                )
+
     # --- Missing values ---
     p(_header("Missing Values"))
     if result.missing:
@@ -88,8 +117,25 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
     else:
         p(f"  {GREEN}No missing values detected.{RESET}")
 
+    # --- Constant columns ---
+    p(_header("Constant Columns"))
+    if result.constant_columns:
+        for c in result.constant_columns:
+            value = _shorten(c.value)
+            if c.distinct == 1:
+                p(f"  {RED}{c.column}: constant – every non-missing value is {value!r}{RESET}")
+            else:
+                p(
+                    f"  {YELLOW}{c.column}: quasi-constant – {c.percentage}% of non-missing "
+                    f"values are {value!r} ({c.distinct} distinct values){RESET}"
+                )
+    else:
+        p(f"  {GREEN}No constant or quasi-constant columns.{RESET}")
+
     # --- Duplicates ---
     p(_header("Duplicate Rows"))
+    if result.duplicate_cols:
+        p(f"  Compared on columns: {', '.join(result.duplicate_cols)}")
     if result.duplicate_row_count:
         p(f"  {YELLOW}{result.duplicate_row_count} duplicate row(s) found:{RESET}")
         for orig, dup in result.duplicate_pairs[:MAX_LISTED]:

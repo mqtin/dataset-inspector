@@ -95,6 +95,7 @@ def test_cli_fail_on_clean_dataset_returns_normally(clean_csv, capsys):
         ("x\n1\n1\n2\n", "duplicates"),
         ("y\n" + "a\n" * 9 + "b\n", "imbalance"),
         ("x\n" + "".join(f"{i}\n" for i in range(1, 10)) + "1000\n", "anomalies"),
+        ("x,y\n1,a\n2,a\n3,a\n", "constant"),
     ],
 )
 def test_cli_fail_on_each_check(tmp_path, capsys, content, check):
@@ -308,3 +309,76 @@ def test_cli_repeated_column_names_warn(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "a.1: int64" in captured.out
     assert "Warning: repeated column names" in captured.err
+
+
+def test_cli_quasi_constant_threshold(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("q\n" + "0\n" * 9 + "1\n")
+    main(["--input", str(csv)])
+    assert "No constant or quasi-constant columns" in capsys.readouterr().out
+    main(["--input", str(csv), "--quasi-constant-threshold", "0.9"])
+    assert "q: quasi-constant – 90.0% of non-missing values are '0'" in capsys.readouterr().out
+
+
+def test_cli_constant_column_in_report(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("x,c\n1,k\n2,k\n3,k\n")
+    main(["--input", str(csv)])
+    assert "c: constant – every non-missing value is 'k'" in capsys.readouterr().out
+
+
+def test_cli_date_columns_in_report(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day,x\n31/01/2024,1\n15/03/2023,2\n")
+    main(["--input", str(csv)])
+    assert "day: 2023-03-15 → 2024-01-31  (text, DD/MM/YYYY)" in capsys.readouterr().out
+
+
+def test_cli_ambiguous_dates_in_report(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day,x\n01/02/2024,1\n03/04/2024,2\n")
+    main(["--input", str(csv)])
+    out = capsys.readouterr().out
+    assert "day: 2024-02-01 → 2024-04-03  (text, DD/MM/YYYY)" in out
+    assert "ambiguous: every value also reads as MM/DD/YYYY; set the date order with" in out
+
+
+def test_cli_date_order(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day,x\n01/02/2024,1\n03/04/2024,2\n")
+    out_path = tmp_path / "r.json"
+    main(["--input", str(csv), "--date-order", "mdy", "--json", str(out_path)])
+    assert "day: 2024-01-02 → 2024-03-04  (text, MM/DD/YYYY)" in capsys.readouterr().out
+    [info] = json.loads(out_path.read_text())["date_columns"]
+    assert (info["format"], info["ambiguous"]) == ("MM/DD/YYYY", True)
+
+
+def test_cli_unambiguous_dates_have_no_note(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("day,x\n31/01/2024,1\n15/03/2023,2\n")
+    main(["--input", str(csv)])
+    assert "ambiguous" not in capsys.readouterr().out
+
+
+def test_cli_invalid_date_order(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--date-order", "ymd"])
+    assert exc.value.code == 2
+
+
+def test_cli_duplicate_cols(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("user,day,v\n1,a,1\n2,a,2\n1,a,3\n")
+    out_path = tmp_path / "r.json"
+    main(["--input", str(csv), "--duplicate-cols", "user, day", "--json", str(out_path)])
+    out = capsys.readouterr().out
+    assert "Compared on columns: user, day" in out
+    assert "row 2 is a duplicate of row 0" in out
+    assert json.loads(out_path.read_text())["duplicate_cols"] == ["user", "day"]
+
+
+def test_cli_duplicate_cols_unknown_column_errors(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--duplicate-cols", "nope"])
+    assert exc.value.code == 1
+    assert "nope" in capsys.readouterr().err

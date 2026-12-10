@@ -20,10 +20,16 @@ common issues before training ML models.
 
 - **Input formats** – CSV, JSON, JSON Lines and Parquet, chosen from the file extension
 - **Basic statistics** – mean, std, min, max, median, quartiles for every numeric column
+- **Categorical statistics** – count, distinct values and the 5 most frequent values for every
+  text, categorical and boolean column
 - **Missing values** – per-column count and percentage
-- **Duplicate rows** – exact duplicate detection
+- **Duplicate rows** – exact duplicate detection, on every column or on the ones you choose
 - **Identifier columns** – `id`, `user_id`, `userId`… are detected and excluded from duplicates, stats and anomalies
 - **Class imbalance** – minority/majority ratio check for categorical columns
+- **Date columns** – datetime columns and text columns holding dates (`2024-01-31`,
+  `31/01/2024`, `01/31/2024`, `31.01.2024`…) are detected, with their earliest and latest date
+- **Constant columns** – columns with a single value, or where one value makes up at least 99%
+  of the non-missing values (quasi-constant): they carry little or no information for a model
 - **Anomaly detection** – IQR or z-score based outlier flagging
 - **Terminal report** – clean, colour-coded output
 - **JSON export** – optional machine-readable report
@@ -61,12 +67,20 @@ python -m dataset_inspector --input export.txt --format jsonl  # when the extens
 python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
 python -m dataset_inspector --input data.csv --keep-id-cols  # disable the automatic exclusion
 
+# Find duplicates on some columns only: rows with the same user and date, whatever the rest
+# (columns given here are compared even when they look like identifiers)
+python -m dataset_inspector --input data.csv --duplicate-cols user_id,date
+
+# Read dates like 01/02/2024 month first (US) instead of day first
+python -m dataset_inspector --input data.csv --date-order mdy
+
 # Tune detection thresholds (defaults shown)
 python -m dataset_inspector --input data.csv \
     --imbalance-threshold 0.4 \
     --max-categories 20 \
     --iqr-factor 1.5 \
-    --z-threshold 3.0
+    --z-threshold 3.0 \
+    --quasi-constant-threshold 0.99
 
 # Enable verbose / debug logging
 python -m dataset_inspector --input data.csv -v
@@ -90,7 +104,36 @@ extension does not tell.
 
 JSON and JSON Lines files can be compressed (`data.jsonl.gz`, `.bz2`, `.xz`) and read with
 `--encoding`. A key missing from an object is a missing value. Text is kept as text, as in a CSV
-file: dates are not parsed.
+file: dates written as text are detected (see "Date columns") but not converted.
+
+### Date columns
+
+A column holds dates when its type is a datetime one (Parquet timestamps and dates, a
+`datetime64` column of a DataFrame), or when every non-missing value is text writing a date in
+one of these formats, the same for the whole column:
+
+| Format | Example |
+|---|---|
+| `YYYY-MM-DD` (ISO 8601) | `2024-01-31`, `2024-01-31T08:15:00`, `2024-01-31 08:15:00.250+01:00` |
+| `YYYY/MM/DD` | `2024/01/31`, `2024/1/31 08:15` |
+| `DD/MM/YYYY`, `MM/DD/YYYY` | `31/01/2024`, `01/31/2024 08:15:00` |
+| `DD-MM-YYYY`, `MM-DD-YYYY` | `31-01-2024`, `01-31-2024` |
+| `DD.MM.YYYY` | `31.01.2024 08:15` |
+
+A time may follow the date (`HH:MM`, `HH:MM:SS`, `HH:MM:SS.fraction`); only ISO 8601 dates may
+end with a time zone (`Z`, `+01:00`), and times in a time zone are converted to UTC.
+
+When every value of a column reads both day first and month first, giving other dates
+(`01/02/2024`, `03/04/2024`: monthly data dated the 1st often does), the format cannot be told
+from the data. The column is read in the order set by `--date-order` (`date_order=` in
+Python): `dmy`, day first, by default, or `mdy`, month first. The report flags it as
+**ambiguous**, and so does `DateInfo.ambiguous` (`ambiguous` in the JSON report). One value
+that reads one way only (`25/04/2024`) is enough to tell the format, whatever `--date-order`.
+Dotted dates (`DD.MM.YYYY`) are always read day first.
+
+The report gives each date column's format and its earliest and latest date; date columns are
+left out of automatic class-imbalance detection (a date is not a class), unless given as
+`--target`. Ignored columns are not checked.
 
 Nested values (lists and objects in JSON, list and struct columns in Parquet) are compared by
 content to find duplicate rows, and their columns are left out of the class-imbalance check:
@@ -124,7 +167,7 @@ dataset-inspector --input data.csv --target label --fail-on all --json report.js
 ```
 
 `--fail-on` takes a comma-separated list of `missing`, `duplicates`, `imbalance`, `anomalies`,
-or `all`. The report is still printed and the JSON file still written; the failed checks are
+`constant`, or `all`. The report is still printed and the JSON file still written; the failed checks are
 listed on stderr.
 
 By default any missing value or duplicate row fails its check. Real datasets often have a few:
@@ -149,6 +192,12 @@ The `%` sign is optional (`--max-missing 5` is the same). A threshold whose chec
 `anomalies` flags statistical outliers, which most real datasets have: tune `--iqr-factor` or
 `--z-threshold`, or leave it out of `--fail-on`, if it fails too often.
 
+`constant` fails on a constant column, and on a quasi-constant one: a column whose most frequent
+value makes up at least `--quasi-constant-threshold` of its non-missing values (default 0.99,
+`1` for constant columns only). Missing values are not counted, and a column with fewer than
+two non-missing values is skipped. The `--target` column is reported only when it is constant:
+a rare class is class imbalance.
+
 ## Python API
 
 Use it from a script or a notebook:
@@ -159,11 +208,14 @@ from dataset_inspector import inspect
 result = inspect("data.csv", target="label")  # or inspect(df) with a pandas DataFrame
 result.print_report()  # same report as the CLI
 
+result.categorical_stats  # [CategoricalStats(column='city', count=20, distinct=3, top_values={'Paris': 8, ...})]
 result.missing  # [MissingInfo(column='age', count=1, percentage=5.0), ...]
 result.duplicate_pairs  # [(first_row, duplicate_row), ...]
 result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
 result.class_imbalance  # [ImbalanceInfo(column='label', value_counts={'a': 9, 'b': 1}, ...)]
 result.ignored_columns  # {'id': 'id-like'}
+result.date_columns  # [DateInfo(column='signup', format='DD/MM/YYYY', min='2021-03-01', max='2024-12-31', ambiguous=False)]
+result.constant_columns  # [ConstantInfo(column='country', value='FR', count=998, percentage=99.8, distinct=2)]
 result.to_dict()  # plain dict
 result.to_json("report.json")  # strict JSON, also returned as a string
 
@@ -174,8 +226,9 @@ result.failed_checks(max_missing=5, max_duplicates=0.1)  # same as --max-missing
 ```
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
-`ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
-`z_threshold`, plus `format`, `sep` and `encoding` to read a file (ignored for a DataFrame).
+`ignore_cols`, `auto_ignore_ids`, `duplicate_cols`, `imbalance_threshold`, `max_categories`,
+`iqr_factor`, `z_threshold`, `quasi_constant_threshold`, `date_order`, plus `format`, `sep` and `encoding` to
+read a file (ignored for a DataFrame).
 A CSV file that looks read with the wrong separator emits a `UserWarning`, and so do repeated
 column names (see "Input formats").
 
@@ -200,7 +253,8 @@ schema = json.loads(
 Its first key, `schema_version` (currently `2`), changes only when an existing key is changed
 or removed. New keys can appear in a minor release, so ignore the keys you don't know. So can
 new values of the fields that name a choice: an anomaly `method` other than `iqr` and `zscore`,
-an `ignored_columns` reason other than `user` and `id-like`. The schema accepts any text there:
+an `ignored_columns` reason other than `user` and `id-like`, a date `format` not listed in
+"Date columns". The schema accepts any text there:
 handle the values you don't know.
 `NaN` and infinite values are written as `null`. `dtypes` values are pandas dtype names, which
 depend on the installed pandas version.
@@ -212,11 +266,11 @@ to any of the following requires a new major version:
 
 - the command-line options, the `--fail-on` check names and the exit codes (a check added in
   a minor release is part of `--fail-on all`: list the checks to keep a pipeline unchanged);
-- the JSON report keys and their types (see above: new keys and new values of `method` and
-  of the `ignored_columns` reasons can appear in a minor release);
+- the JSON report keys and their types (see above: new keys and new values of `method`, of
+  the `ignored_columns` reasons and of the date `format` can appear in a minor release);
 - the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
-  `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `__version__`): their
-  parameters, fields and methods;
+  `ColumnStats`, `CategoricalStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`,
+  `ConstantInfo`, `DateInfo`, `__version__`): their parameters, fields and methods;
 - the row-numbering convention (0-based, header excluded);
 - the exception types raised by `inspect()` and the `AnalysisResult` methods, and the category
   of their warnings. A subclass of the type below can be raised:
@@ -285,9 +339,19 @@ Basic Statistics (numeric columns)
     mean=1.1993  std=0.7622  min=0.1000  max=2.5000
     q25=0.3000  median=1.3000  q75=1.8000
 
+Categorical Statistics (text, categorical, boolean columns)
+────────────────────────────────────────────────────────────
+  variety
+    count=150  distinct=3
+    top: Setosa (50), Versicolor (50), Virginica (50)
+
 Missing Values
 ────────────────────────────────────────────────────────────
   No missing values detected.
+
+Constant Columns
+────────────────────────────────────────────────────────────
+  No constant or quasi-constant columns.
 
 Duplicate Rows
 ────────────────────────────────────────────────────────────

@@ -6,6 +6,53 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+Adds four checks: constant and quasi-constant columns, date columns (with `--date-order` for
+dates that read both day first and month first), duplicate rows on a subset of columns, and
+statistics for categorical columns. `--fail-on all` now includes the new `constant` check: a
+pipeline using it can start failing on a dataset with a constant column, list the checks to keep
+it unchanged. See **Added**.
+
+### Added
+- Constant and quasi-constant columns: a column whose non-missing values are all the same, or
+  whose most frequent value makes up at least 99% of them, is reported in a new "Constant
+  Columns" section, in `AnalysisResult.constant_columns` (a list of the new `ConstantInfo`:
+  `column`, `value`, `count`, `percentage`, `distinct`) and in the `constant_columns` key of
+  the JSON report. Ignored columns are not checked, and the `--target` column is reported only
+  when it is constant.
+- `--quasi-constant-threshold RATIO` (and `quasi_constant_threshold=` in `inspect()`), default
+  0.99: `1` reports constant columns only.
+- `constant` check for `--fail-on` and `AnalysisResult.failed_checks()`. `--fail-on all`
+  includes it: list the checks to keep a pipeline unchanged.
+- Date columns: datetime columns, and text columns whose every non-missing value writes a date
+  in one format (`YYYY-MM-DD` with an optional time zone, `YYYY/MM/DD`, `DD/MM/YYYY`,
+  `MM/DD/YYYY`, `DD-MM-YYYY`, `MM-DD-YYYY`, `DD.MM.YYYY`, each with an optional time), are
+  reported with their earliest and latest date in a "Date Columns" section, in
+  `AnalysisResult.date_columns` (a list of the new `DateInfo`: `column`, `format`, `min`,
+  `max`, `ambiguous`) and in the `date_columns` key of the JSON report. See "Date columns" in
+  the README.
+- `--date-order {dmy,mdy}` (and `date_order=` in `inspect()`), default `dmy`: how to read a date
+  column whose every value reads both day first and month first (`01/02/2024`), giving other
+  dates. Such a column is flagged as ambiguous in the report and has `DateInfo.ambiguous` (the
+  `ambiguous` key in the JSON report) set to true. Dotted dates (`DD.MM.YYYY`) are always read
+  day first.
+- `--duplicate-cols COLS` (and `duplicate_cols=` in `inspect()`): find duplicate rows on these
+  columns only, rows with the same values in them whatever their other columns. They cannot be
+  in `--ignore-cols`, and are compared even when they look like identifiers. The report and the
+  new `duplicate_cols` key of the JSON report (and `AnalysisResult.duplicate_cols`) give the
+  columns compared, `null` (`None`) for every column that is not ignored.
+- Categorical statistics: every text, categorical and boolean column that is not ignored and
+  holds neither dates nor nested values gets its count of non-missing values, of distinct
+  values, and its 5 most frequent values, in a "Categorical Statistics" section, in
+  `AnalysisResult.categorical_stats` (a list of the new `CategoricalStats`: `column`, `count`,
+  `distinct`, `top_values`) and in the `categorical_stats` key of the JSON report.
+
+### Changed
+- Date columns are left out of automatic class-imbalance detection: a text column of at most
+  `--max-categories` distinct dates was checked as if its dates were classes. A date
+  column given as `--target` is still checked.
+
 ## [0.3.1] - 2026-12-09
 
 Fixes `inspect()` on a DataFrame or Parquet file with repeated column names, and raises
@@ -184,7 +231,8 @@ breaking changes for Python users and JSON consumers: see **Changed** and **Remo
   (first occurrence, duplicate) pairs, class imbalance, IQR / z-score anomaly detection,
   terminal report and JSON export.
 
-[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.3.1...dev
+[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.4.0...dev
+[0.4.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.4.0
 [0.3.1]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.3.1
 [0.3.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.2.0
