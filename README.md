@@ -96,6 +96,23 @@ Nested values (lists and objects in JSON, list and struct columns in Parquet) ar
 content to find duplicate rows, and their columns are left out of the class-imbalance check:
 they cannot be `--target`.
 
+Repeated column names are renamed as pandas renames a repeated CSV header: the first column
+keeps its name, the next ones become `a.1`, `a.2`…, and a warning lists them. `--target` and
+`--ignore-cols` then name the first one. Names are compared as text: in a DataFrame, columns
+`1` and `"1"` are repeated too.
+
+### Parquet and pyarrow
+
+The `parquet` extra requires **pyarrow 12 or later**. Older releases read Parquet files
+correctly, but pyarrow 10 and 11 have a bug in their shutdown: after a Parquet file is
+*written* (`df.to_parquet(...)`), the Python process can crash with a segmentation fault as it
+exits (exit code 139), once every few runs. dataset-inspector only reads Parquet files and was
+not seen to crash, but a script or a test suite that also writes Parquet files, for example to
+prepare the data it then passes to `inspect()`, can.
+In a CI pipeline that relies on the exit code of `--fail-on`, that crash reads as a failure.
+The bug is [apache/arrow#36069](https://github.com/apache/arrow/issues/36069), fixed in
+pyarrow 12.0.0 (May 2023).
+
 ## Use in CI
 
 By default the exit code does not depend on what the report finds. Pass `--fail-on` to make the
@@ -159,7 +176,8 @@ result.failed_checks(max_missing=5, max_duplicates=0.1)  # same as --max-missing
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
 `ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
 `z_threshold`, plus `format`, `sep` and `encoding` to read a file (ignored for a DataFrame).
-A CSV file that looks read with the wrong separator emits a `UserWarning`.
+A CSV file that looks read with the wrong separator emits a `UserWarning`, and so do repeated
+column names (see "Input formats").
 
 Row numbers in the report and in the JSON export are **0-based data rows, header excluded**:
 row `0` is the first line after the header (line 2 of a CSV file), the first element of a JSON
@@ -199,10 +217,21 @@ to any of the following requires a new major version:
 - the Python names exported by `dataset_inspector` (`inspect`, `AnalysisResult`,
   `ColumnStats`, `MissingInfo`, `AnomalyInfo`, `ImbalanceInfo`, `__version__`): their
   parameters, fields and methods;
-- the row-numbering convention (0-based, header excluded).
+- the row-numbering convention (0-based, header excluded);
+- the exception types raised by `inspect()` and the `AnalysisResult` methods, and the category
+  of their warnings. A subclass of the type below can be raised:
+
+  | Type | When |
+  |---|---|
+  | `ValueError` | an invalid option (unknown column, threshold out of range, unknown check or format), or a file whose content cannot be read: not valid CSV, JSON or Parquet, not one object per row, a damaged compressed file. Not valid in the given encoding: `UnicodeDecodeError`, a subclass |
+  | `OSError` | a file that cannot be opened, or that `to_json(path)` cannot write (`FileNotFoundError` when it does not exist). Some damaged `.gz` and `.bz2` files raise it too |
+  | `ImportError` | a Parquet file and pyarrow is not installed (a `.zst` file and zstandard is not installed) |
+  | `UserWarning` (a warning) | a CSV file that looks read with the wrong separator, repeated column names |
+
+  Any other exception is a bug: please [report it](https://github.com/mqtin/dataset-inspector/issues).
 
 Not covered, and free to change in any release: the terminal report layout and wording,
-messages on stderr, the default thresholds (changes are listed in the CHANGELOG), and the
+messages on stderr and the text of exceptions and warnings, the default thresholds (changes are listed in the CHANGELOG), and the
 submodules (`dataset_inspector.analyzer`, `.report`, `.cli`…).
 
 ## Project structure

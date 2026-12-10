@@ -53,8 +53,8 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -v
 
-  # The oldest pandas and numpy that pyproject.toml accepts, on the oldest supported
-  # Python, so that the declared lower bounds stay true.
+  # The oldest pandas, numpy and pyarrow that pyproject.toml accepts, on the oldest
+  # supported Python, so that the declared lower bounds stay true.
   test-lowest:
     name: test (lowest deps, 3.11)
     runs-on: ubuntu-latest
@@ -67,7 +67,7 @@ jobs:
       # lowest-direct: the project's own dependencies (with the parquet extra) at their
       # minimum versions. The
       # test tools are installed in a second step so they keep their latest versions;
-      # they don't depend on pandas or numpy, so they leave them untouched.
+      # they don't depend on pandas, numpy or pyarrow, so they leave them untouched.
       - run: uv pip install --system --resolution lowest-direct -e ".[parquet]"
       - run: uv pip install --system pytest jsonschema
       - name: Show pandas, numpy and pyarrow versions

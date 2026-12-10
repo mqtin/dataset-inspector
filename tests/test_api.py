@@ -132,3 +132,23 @@ def test_failed_checks_thresholds_do_not_change_other_checks():
 def test_failed_checks_percentage_out_of_range_raises(kwargs):
     with pytest.raises(ValueError, match="percentage"):
         inspect(pd.DataFrame({"x": [1, 2]})).failed_checks(**kwargs)
+
+
+def test_inspect_dataframe_with_repeated_column_names():
+    # Crashed with "The truth value of a Series is ambiguous" or a TypeError.
+    data = pd.DataFrame([[1, 2, "x"], [1, 2, "x"], [3, 4, "y"]], columns=["a", "a", "b"])
+    with pytest.warns(UserWarning, match="repeated column names") as record:
+        result = inspect(data)
+    assert record[0].filename == __file__  # points at the caller of inspect()
+    assert list(result.dtypes) == ["a", "a.1", "b"]
+    assert result.duplicate_pairs == [(0, 1)]
+    json.loads(result.to_json())
+    result.print_report(file=io.StringIO())
+
+
+def test_inspect_same_report_for_repeated_names_in_dataframe_and_csv(tmp_path):
+    csv = tmp_path / "d.csv"
+    csv.write_text("a,a,b\n1,2,x\n1,2,x\n")
+    with pytest.warns(UserWarning):
+        from_df = inspect(pd.DataFrame([[1, 2, "x"], [1, 2, "x"]], columns=["a", "a", "b"]))
+    assert from_df.to_dict() == inspect(csv).to_dict()

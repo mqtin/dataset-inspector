@@ -8,7 +8,7 @@ Quick start::
     result.print_report()
 """
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 from dataset_inspector.analyzer import (
     AnalysisResult,

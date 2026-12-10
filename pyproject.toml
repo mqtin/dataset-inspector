@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]  # 77: SPDX license expression
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "dataset-inspector"
 dynamic = ["version"]
 description = "Lightweight CLI tool to analyze CSV, JSON and Parquet datasets and detect common ML data issues."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 # Lower bounds are tested in CI (job "test (lowest deps, 3.11)"): raise them there first.
 dependencies = [
@@ -14,11 +16,12 @@ dependencies = [
   "numpy>=1.23.2",  # first release with Python 3.11 wheels
 ]
 authors = [
-  { name = "Quentin" }
+  { name = "Quentin Petit" }
 ]
 keywords = ["machine-learning", "data-quality", "csv", "json", "parquet", "cli", "data-validation"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
   "Programming Language :: Python :: 3",
@@ -29,6 +32,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
 ]
 
 [project.scripts]
@@ -49,10 +53,12 @@ include = ["dataset_inspector*"]
 dataset_inspector = ["py.typed", "report.schema.json"]
 
 [project.optional-dependencies]
-# Lower bound tested in CI with the lowest pandas and numpy (job "test (lowest deps, 3.10)").
-parquet = ["pyarrow>=10.0.1"]  # first release with Python 3.11 wheels
+# Lower bound tested in CI with the lowest pandas and numpy (job "test (lowest deps, 3.11)").
+# pyarrow 10 and 11 can crash with a segmentation fault when Python exits after writing a
+# Parquet file (apache/arrow#36069, fixed in 12.0.0): see "Parquet and pyarrow" in README.md.
+parquet = ["pyarrow>=12"]
 dev = [
-  "pyarrow>=10.0.1",
+  "pyarrow>=12",
   "pytest>=7",
   "ruff>=0.6",
   "mypy>=1.10",
@@ -76,3 +82,7 @@ ignore = ["RUF001", "RUF002"]  # en dashes in user-facing strings are intentiona
 packages = ["dataset_inspector"]
 python_version = "3.11"
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]  # no type information
+ignore_missing_imports = true
