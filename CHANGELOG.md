@@ -6,6 +6,14 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+Adds four checks: constant and quasi-constant columns, date columns (with `--date-order` for
+dates that read both day first and month first), duplicate rows on a subset of columns, and
+statistics for categorical columns. `--fail-on all` now includes the new `constant` check: a
+pipeline using it can start failing on a dataset with a constant column, list the checks to keep
+it unchanged. See **Added**.
+
 ### Added
 - Constant and quasi-constant columns: a column whose non-missing values are all the same, or
   whose most frequent value makes up at least 99% of them, is reported in a new "Constant
@@ -223,7 +231,8 @@ breaking changes for Python users and JSON consumers: see **Changed** and **Remo
   (first occurrence, duplicate) pairs, class imbalance, IQR / z-score anomaly detection,
   terminal report and JSON export.
 
-[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.3.1...dev
+[Unreleased]: https://github.com/mqtin/dataset-inspector/compare/v0.4.0...dev
+[0.4.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.4.0
 [0.3.1]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.3.1
 [0.3.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mqtin/dataset-inspector/releases/tag/v0.2.0
