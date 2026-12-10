@@ -27,7 +27,10 @@ import dataset_inspector
 from dataset_inspector import (
     AnalysisResult,
     AnomalyInfo,
+    CategoricalStats,
     ColumnStats,
+    ConstantInfo,
+    DateInfo,
     ImbalanceInfo,
     MissingInfo,
     inspect,
@@ -46,7 +49,10 @@ def test_public_names():
     assert set(dataset_inspector.__all__) == {
         "AnalysisResult",
         "AnomalyInfo",
+        "CategoricalStats",
         "ColumnStats",
+        "ConstantInfo",
+        "DateInfo",
         "ImbalanceInfo",
         "MissingInfo",
         "__version__",
@@ -65,10 +71,12 @@ def test_inspect_signature():
         ("anomaly_method", kw, "iqr"),
         ("ignore_cols", kw, None),
         ("auto_ignore_ids", kw, True),
+        ("duplicate_cols", kw, None),
         ("imbalance_threshold", kw, 0.4),
         ("max_categories", kw, 20),
         ("iqr_factor", kw, 1.5),
         ("z_threshold", kw, 3.0),
+        ("quasi_constant_threshold", kw, 0.99),
         ("sep", kw, ","),
         ("encoding", kw, "utf-8"),
         ("format", kw, None),
@@ -90,12 +98,19 @@ def test_inspect_signature():
                 "class_imbalance",
                 "anomalies",
                 "ignored_columns",
+                "constant_columns",
+                "date_columns",
+                "duplicate_cols",
+                "categorical_stats",
             ],
         ),
         (ColumnStats, ["column", "mean", "std", "min", "max", "median", "q25", "q75"]),
         (MissingInfo, ["column", "count", "percentage"]),
         (AnomalyInfo, ["column", "row_indices", "method"]),
         (ImbalanceInfo, ["column", "value_counts", "minority_majority_ratio"]),
+        (ConstantInfo, ["column", "value", "count", "percentage", "distinct"]),
+        (DateInfo, ["column", "format", "min", "max"]),
+        (CategoricalStats, ["column", "count", "distinct", "top_values"]),
     ],
     ids=lambda v: v.__name__ if isinstance(v, type) else "",
 )
@@ -115,7 +130,7 @@ def test_failed_checks_signature():
 def test_analysis_result_methods():
     for name in ("print_report", "to_json", "to_dict", "failed_checks"):
         assert callable(getattr(AnalysisResult, name)), name
-    assert CHECKS == ("missing", "duplicates", "imbalance", "anomalies")
+    assert CHECKS == ("missing", "duplicates", "imbalance", "anomalies", "constant")
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +155,9 @@ def test_cli_options():
         "--max-categories",
         "--iqr-factor",
         "--z-threshold",
+        "--quasi-constant-threshold",
         "--ignore-cols",
+        "--duplicate-cols",
         "--keep-id-cols",
         "--json",
         "--fail-on",
@@ -198,6 +215,36 @@ def test_schema_is_shipped_and_valid():
         pytest.param(
             lambda _: inspect(pd.DataFrame({"v": [{"a": 1}, {"a": 1}], "t": [[1], [2]]})),
             id="nested-values",
+        ),
+        pytest.param(
+            lambda _: inspect(pd.DataFrame({"c": [7] * 200, "q": [0] * 199 + [1]})),
+            id="constant-columns",
+        ),
+        pytest.param(
+            lambda _: inspect(
+                pd.DataFrame(
+                    {
+                        "d": ["2024-01-31", "2023-05-01"],
+                        "t": ["2024-01-31T08:00:00+01:00", "2024-01-31T08:00:00Z"],
+                        "x": pd.to_datetime(["2024-01-01", None]),
+                    }
+                )
+            ),
+            id="date-columns",
+        ),
+        pytest.param(lambda s: inspect(s, duplicate_cols=["city", "label"]), id="duplicate-cols"),
+        pytest.param(
+            lambda _: inspect(
+                pd.DataFrame(
+                    {
+                        "t": [1, "1", "a", None],
+                        "b": [True, False, True, True],
+                        "c": pd.Categorical(["x", "y", "x", "x"]),
+                        "e": [None, None, None, None],
+                    }
+                )
+            ),
+            id="categorical-stats",
         ),
     ],
 )

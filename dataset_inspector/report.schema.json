@@ -14,7 +14,11 @@
     "ignored_columns",
     "duplicate_pairs",
     "class_imbalance",
-    "anomalies"
+    "anomalies",
+    "constant_columns",
+    "date_columns",
+    "duplicate_cols",
+    "categorical_stats"
   ],
   "properties": {
     "schema_version": { "const": 2 },
@@ -64,9 +68,13 @@
         }
       }
     },
-    "duplicate_row_count": { "type": "integer", "minimum": 0 },
+    "duplicate_row_count": {
+      "description": "Duplicate rows: rows equal to an earlier one on the columns compared (see duplicate_cols).",
+      "type": "integer",
+      "minimum": 0
+    },
     "ignored_columns": {
-      "description": "Column -> reason it was excluded from duplicates, statistics, anomalies and class imbalance: 'user' (--ignore-cols) or 'id-like' (detected identifier). New reasons can be added in a minor release: handle the ones you don't know.",
+      "description": "Column -> reason it was excluded from duplicates, statistics, anomalies, class imbalance and constant columns: 'user' (--ignore-cols) or 'id-like' (detected identifier). New reasons can be added in a minor release: handle the ones you don't know.",
       "type": "object",
       "additionalProperties": { "type": "string" }
     },
@@ -118,6 +126,82 @@
             "type": "string"
           },
           "count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "constant_columns": {
+      "description": "Constant and quasi-constant columns among those not ignored: the most frequent value makes up at least the quasi-constant threshold of the non-missing values. Missing values are not counted; columns with fewer than two non-missing values are skipped.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "value", "count", "percentage", "distinct"],
+        "properties": {
+          "column": { "type": "string" },
+          "value": { "description": "The most frequent value, as text.", "type": "string" },
+          "count": {
+            "description": "Rows holding the most frequent value.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "percentage": {
+            "description": "Share of the non-missing values holding the most frequent value, rounded to 2 decimals.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "distinct": {
+            "description": "Distinct non-missing values: 1 when the column is constant.",
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "date_columns": {
+      "description": "Columns holding dates, among those not ignored: datetime columns, and text columns whose every non-missing value writes a date in the same format. They are left out of automatic class-imbalance detection.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "format", "min", "max"],
+        "properties": {
+          "column": { "type": "string" },
+          "format": {
+            "description": "How the text writes the date, a time may follow: 'YYYY-MM-DD', 'YYYY/MM/DD', 'DD/MM/YYYY', 'MM/DD/YYYY', 'DD-MM-YYYY', 'MM-DD-YYYY' or 'DD.MM.YYYY'. null for a column that already holds dates (datetime dtype). New formats can be added in a minor release: handle the ones you don't know.",
+            "type": ["string", "null"]
+          },
+          "min": {
+            "description": "Earliest date, ISO 8601: '2024-01-31' when no value has a time, else '2024-01-31T08:15:00' (with its UTC offset for times in a time zone).",
+            "type": "string"
+          },
+          "max": { "description": "Latest date, same form as min.", "type": "string" }
+        }
+      }
+    },
+    "duplicate_cols": {
+      "description": "Columns compared to find duplicate rows (--duplicate-cols), or null: every column that is not ignored.",
+      "type": ["array", "null"],
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "categorical_stats": {
+      "description": "One entry per text, categorical or boolean column that is not ignored, does not hold dates (see date_columns) and does not hold nested values.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "count", "distinct", "top_values"],
+        "properties": {
+          "column": { "type": "string" },
+          "count": { "description": "Non-missing values.", "type": "integer", "minimum": 0 },
+          "distinct": {
+            "description": "Distinct non-missing values.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "top_values": {
+            "description": "The 5 most frequent values (as strings) -> count, most frequent first; values with the same count in order of first appearance. Values of different types with the same text (1 and \"1\") get their type name: \"1 (int)\", \"1 (str)\".",
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 1 }
+          }
         }
       }
     }

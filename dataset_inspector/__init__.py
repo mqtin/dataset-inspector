@@ -13,7 +13,10 @@ __version__ = "0.3.1"
 from dataset_inspector.analyzer import (
     AnalysisResult,
     AnomalyInfo,
+    CategoricalStats,
     ColumnStats,
+    ConstantInfo,
+    DateInfo,
     ImbalanceInfo,
     MissingInfo,
 )
@@ -24,7 +27,10 @@ from dataset_inspector.api import inspect
 __all__ = [
     "AnalysisResult",
     "AnomalyInfo",
+    "CategoricalStats",
     "ColumnStats",
+    "ConstantInfo",
+    "DateInfo",
     "ImbalanceInfo",
     "MissingInfo",
     "__version__",

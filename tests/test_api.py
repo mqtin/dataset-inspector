@@ -152,3 +152,17 @@ def test_inspect_same_report_for_repeated_names_in_dataframe_and_csv(tmp_path):
     with pytest.warns(UserWarning):
         from_df = inspect(pd.DataFrame([[1, 2, "x"], [1, 2, "x"]], columns=["a", "a", "b"]))
     assert from_df.to_dict() == inspect(csv).to_dict()
+
+
+def test_failed_checks_constant():
+    df = pd.DataFrame({"x": [1, 2, 3], "c": ["k", "k", "k"]})
+    result = inspect(df)
+    assert result.failed_checks() == ["constant"]
+    assert inspect(df[["x"]]).failed_checks("constant") == []
+
+
+def test_inspect_quasi_constant_threshold():
+    df = pd.DataFrame({"q": [0] * 9 + [1]})
+    assert inspect(df).constant_columns == []
+    (info,) = inspect(df, quasi_constant_threshold=0.9).constant_columns
+    assert (info.column, info.percentage, info.distinct) == ("q", 90.0, 2)

@@ -14,6 +14,7 @@ from dataset_inspector.analyzer import (
     DEFAULT_IMBALANCE_THRESHOLD,
     DEFAULT_IQR_FACTOR,
     DEFAULT_MAX_CATEGORIES,
+    DEFAULT_QUASI_CONSTANT_THRESHOLD,
     DEFAULT_SEP,
     DEFAULT_Z_THRESHOLD,
     FORMAT_NAMES,
@@ -103,6 +104,7 @@ def describe_failures(
             f"{len({i for a in result.anomalies for i in a.row_indices})} row(s) flagged "
             f"in {len(result.anomalies)} column(s)"
         ),
+        "constant": f"{len(result.constant_columns)} constant or quasi-constant column(s)",
     }
     failed = result.failed_checks(checks, max_missing=max_missing, max_duplicates=max_duplicates)
     return [f"{c} ({details[c]})" for c in failed]
@@ -188,12 +190,29 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="Z",
         help=f"Z-score method: outliers have |z| > Z (default: {DEFAULT_Z_THRESHOLD}).",
     )
+    thresholds.add_argument(
+        "--quasi-constant-threshold",
+        type=float,
+        default=DEFAULT_QUASI_CONSTANT_THRESHOLD,
+        metavar="RATIO",
+        help="Flag a column as quasi-constant when its most frequent value makes up at "
+        "least RATIO of its non-missing values, in (0, 1]; 1 flags constant columns only "
+        f"(default: {DEFAULT_QUASI_CONSTANT_THRESHOLD}).",
+    )
     parser.add_argument(
         "--ignore-cols",
         default="",
         metavar="COLS",
         help="Comma-separated columns to exclude from duplicates, statistics, "
-        "anomalies and class-imbalance checks (e.g. 'id,timestamp').",
+        "anomalies, class-imbalance and constant-column checks (e.g. 'id,timestamp').",
+    )
+    parser.add_argument(
+        "--duplicate-cols",
+        default="",
+        metavar="COLS",
+        help="Comma-separated columns to compare to find duplicate rows: rows with the same "
+        "values in them are duplicates, whatever their other columns (e.g. 'user_id,date'). "
+        "Default: every column that is not ignored.",
     )
     parser.add_argument(
         "--keep-id-cols",
@@ -287,6 +306,7 @@ def main(argv: list[str] | None = None) -> None:
     _print_warnings(caught)
 
     ignore_cols = [c.strip() for c in args.ignore_cols.split(",") if c.strip()]
+    duplicate_cols = [c.strip() for c in args.duplicate_cols.split(",") if c.strip()]
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", UserWarning)
@@ -300,6 +320,8 @@ def main(argv: list[str] | None = None) -> None:
                 max_categories=args.max_categories,
                 iqr_factor=args.iqr_factor,
                 z_threshold=args.z_threshold,
+                quasi_constant_threshold=args.quasi_constant_threshold,
+                duplicate_cols=duplicate_cols or None,
             )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
