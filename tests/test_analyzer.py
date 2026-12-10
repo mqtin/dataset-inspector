@@ -452,6 +452,58 @@ def test_dates_reading_both_ways_are_read_day_first():
     assert _dates(["01/02/2024", "03/04/2024"]) == [("DD/MM/YYYY", "2024-02-01", "2024-04-03")]
 
 
+def _ambiguity(values, date_order="dmy"):
+    infos = detect_date_columns(pd.DataFrame({"d": values}), date_order=date_order)
+    return [(i.format, i.min, i.max, i.ambiguous) for i in infos]
+
+
+@pytest.mark.parametrize(
+    ("values", "date_order", "expected"),
+    [
+        # Every value reads both ways: read in date_order, flagged ambiguous.
+        (["01/02/2024", "03/04/2024"], "dmy", ("DD/MM/YYYY", "2024-02-01", "2024-04-03", True)),
+        (["01/02/2024", "03/04/2024"], "mdy", ("MM/DD/YYYY", "2024-01-02", "2024-03-04", True)),
+        (["01-02-2024", "03-04-2024"], "mdy", ("MM-DD-YYYY", "2024-01-02", "2024-03-04", True)),
+        (
+            ["01/02/2024 08:00", "03/04/2024 09:30"],
+            "mdy",
+            ("MM/DD/YYYY", "2024-01-02T08:00:00", "2024-03-04T09:30:00", True),
+        ),
+        # One value reads one way only: the format is known whatever date_order.
+        (["01/02/2024", "25/04/2024"], "mdy", ("DD/MM/YYYY", "2024-02-01", "2024-04-25", False)),
+        (["01/02/2024", "04/25/2024"], "dmy", ("MM/DD/YYYY", "2024-01-02", "2024-04-25", False)),
+        # Day and month equal everywhere: both readings give the same dates.
+        (["01/01/2024", "02/02/2024"], "mdy", ("MM/DD/YYYY", "2024-01-01", "2024-02-02", False)),
+        # Dotted dates are written day first only, ISO dates have one order.
+        (["01.02.2024", "03.04.2024"], "mdy", ("DD.MM.YYYY", "2024-02-01", "2024-04-03", False)),
+        (["2024/01/02", "2024/03/04"], "mdy", ("YYYY/MM/DD", "2024-01-02", "2024-03-04", False)),
+        (["2024-01-02", "2024-03-04"], "dmy", ("YYYY-MM-DD", "2024-01-02", "2024-03-04", False)),
+    ],
+)
+def test_ambiguous_dates_follow_date_order(values, date_order, expected):
+    assert _ambiguity(values, date_order) == [expected]
+
+
+def test_datetime_columns_are_not_ambiguous():
+    data = pd.DataFrame({"d": pd.to_datetime(["2024-01-02", "2024-03-04"])})
+    assert [i.ambiguous for i in detect_date_columns(data, date_order="mdy")] == [False]
+
+
+def test_analyze_date_order():
+    data = pd.DataFrame({"d": ["01/02/2024", "03/04/2024"], "x": [1, 2]})
+    [info] = analyze(data, date_order="mdy").date_columns
+    assert (info.format, info.min, info.ambiguous) == ("MM/DD/YYYY", "2024-01-02", True)
+    assert analyze(data).to_dict()["date_columns"][0]["ambiguous"] is True
+
+
+def test_invalid_date_order_raises():
+    data = pd.DataFrame({"x": [1, 2]})
+    with pytest.raises(ValueError, match="date_order"):
+        analyze(data, date_order="ymd")
+    with pytest.raises(ValueError, match="date_order"):
+        detect_date_columns(data, date_order="DMY")
+
+
 def test_times_in_a_time_zone_are_converted_to_utc():
     values = ["2024-01-05T10:00:00Z", "2024-01-05 12:30+02:00", "2024-01-04T23:00-0100"]
     assert _dates(values) == [

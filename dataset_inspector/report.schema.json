@@ -162,7 +162,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["column", "format", "min", "max"],
+        "required": ["column", "format", "min", "max", "ambiguous"],
         "properties": {
           "column": { "type": "string" },
           "format": {
@@ -173,7 +173,11 @@
             "description": "Earliest date, ISO 8601: '2024-01-31' when no value has a time, else '2024-01-31T08:15:00' (with its UTC offset for times in a time zone).",
             "type": "string"
           },
-          "max": { "description": "Latest date, same form as min.", "type": "string" }
+          "max": { "description": "Latest date, same form as min.", "type": "string" },
+          "ambiguous": {
+            "description": "true when every value also reads with day and month swapped, giving other dates ('01/02/2024'): the column was read in the order set by --date-order (day first by default). Always false for 'DD.MM.YYYY' and datetime columns.",
+            "type": "boolean"
+          }
         }
       }
     },

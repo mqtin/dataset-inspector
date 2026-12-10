@@ -8,7 +8,7 @@ import os
 import sys
 from typing import Any, TextIO
 
-from dataset_inspector.analyzer import AnalysisResult
+from dataset_inspector.analyzer import SWAPPED_DATE_FORMATS, AnalysisResult
 
 SEPARATOR = "─" * 60
 MAX_LISTED = 10  # items listed per section in the terminal; JSON has them all
@@ -101,6 +101,12 @@ def print_report(result: AnalysisResult, file: TextIO | None = None) -> None:
         for d in result.date_columns:
             kind = "datetime column" if d.format is None else f"text, {d.format}"
             p(f"  {BOLD}{d.column}{RESET}: {d.min} → {d.max}  ({kind})")
+            if d.ambiguous and d.format is not None:
+                other = SWAPPED_DATE_FORMATS.get(d.format, "the other order")
+                p(
+                    f"    {YELLOW}ambiguous: every value also reads as {other}; "
+                    f"set the date order with --date-order{RESET}"
+                )
 
     # --- Missing values ---
     p(_header("Missing Values"))

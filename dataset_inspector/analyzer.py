@@ -110,6 +110,9 @@ class DateInfo:
     format: str | None
     min: str  # earliest date, ISO 8601: "2024-01-31", or "2024-01-31T08:15:00" with a time
     max: str  # latest date, same form
+    # Every value also reads with day and month swapped ("01/02/2024"), giving other
+    # dates: the column was read in the order set by ``date_order``.
+    ambiguous: bool = False
 
 
 def _check_percentage(name: str, value: float) -> None:
@@ -713,6 +716,9 @@ def detect_constant_columns(
     return results
 
 
+DATE_ORDERS = ("dmy", "mdy")  # how to read a date column that reads both ways
+DEFAULT_DATE_ORDER = "dmy"
+
 # Dates written as text. Each format is (name, regex of the date, day group, month group);
 # a time may follow, after "T" or a space: HH:MM, HH:MM:SS, HH:MM:SS.fraction.  Only ISO 8601
 # dates may end with a time zone: Z, +HH, +HHMM or +HH:MM.
@@ -721,7 +727,8 @@ _TZ_RE = r"(?P<tz>Z|[+-]\d{2}(?::?\d{2})?)?"
 _DATE_FORMATS: tuple[tuple[str, str, str, str], ...] = (
     ("YYYY-MM-DD", r"(?P<Y>\d{4})-(?P<a>\d{2})-(?P<b>\d{2})" + _TIME_RE + _TZ_RE, "b", "a"),
     ("YYYY/MM/DD", r"(?P<Y>\d{4})/(?P<a>\d{1,2})/(?P<b>\d{1,2})" + _TIME_RE, "b", "a"),
-    # Day first, then month first: a column that reads both ways is read day first.
+    # Day first, then month first: a column that reads both ways is read day first
+    # (date_order "dmy"); SWAPPED_DATE_FORMATS gives the order for "mdy".
     ("DD/MM/YYYY", r"(?P<a>\d{1,2})/(?P<b>\d{1,2})/(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
     ("MM/DD/YYYY", r"(?P<a>\d{1,2})/(?P<b>\d{1,2})/(?P<Y>\d{4})" + _TIME_RE, "b", "a"),
     ("DD-MM-YYYY", r"(?P<a>\d{1,2})-(?P<b>\d{1,2})-(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
@@ -729,6 +736,24 @@ _DATE_FORMATS: tuple[tuple[str, str, str, str], ...] = (
     ("DD.MM.YYYY", r"(?P<a>\d{1,2})\.(?P<b>\d{1,2})\.(?P<Y>\d{4})" + _TIME_RE, "a", "b"),
 )
 _DATE_PATTERNS = {name: re.compile(regex) for name, regex, _, _ in _DATE_FORMATS}
+# Formats that write the same text: a column reading in both gives different dates.  Dotted
+# dates (DD.MM.YYYY) are written day first only, so they are never ambiguous.
+SWAPPED_DATE_FORMATS = {
+    "DD/MM/YYYY": "MM/DD/YYYY",
+    "MM/DD/YYYY": "DD/MM/YYYY",
+    "DD-MM-YYYY": "MM-DD-YYYY",
+    "MM-DD-YYYY": "DD-MM-YYYY",
+}
+
+
+def _formats_in_order(date_order: str) -> tuple[tuple[str, str, str, str], ...]:
+    """Return the date formats in the order they are tried for *date_order*."""
+    if date_order == "dmy":
+        return _DATE_FORMATS
+    by_name = {f[0]: f for f in _DATE_FORMATS}
+    return tuple(by_name[SWAPPED_DATE_FORMATS.get(f[0], f[0])] for f in _DATE_FORMATS)
+
+
 _STRPTIME_DATES = {
     "YYYY-MM-DD": "%Y-%m-%d",
     "YYYY/MM/DD": "%Y/%m/%d",
@@ -816,17 +841,26 @@ def _read_dates(
     return dates
 
 
-def _text_dates(s: pd.Series) -> tuple[str, pd.Series] | None:
-    """Read a text column as dates: (format name, dates of its distinct values), or None.
+def _reads_swapped(matches: list[re.Match[str]]) -> bool:
+    """Tell whether dates whose day and month are groups ``a`` and ``b`` also read with
+    the two swapped, giving other dates: both at most 12, and different for one value."""
+    pairs = [(int(m.group("a")), int(m.group("b"))) for m in matches]
+    return all(a <= 12 and b <= 12 for a, b in pairs) and any(a != b for a, b in pairs)
 
-    Every non-missing value must be a date written in the same format.
+
+def _text_dates(s: pd.Series, date_order: str) -> tuple[str, pd.Series, bool] | None:
+    """Read a text column as dates: (format name, dates of its distinct values, whether
+    it is ambiguous), or None.
+
+    Every non-missing value must be a date written in the same format.  A column that
+    reads both day first and month first is read in *date_order*, and is ambiguous.
     """
     values = s.dropna().astype(object)  # categorical and string dtypes too
     if not len(values) or pd.api.types.infer_dtype(values, skipna=False) != "string":
         return None
     sample = values.iloc[:_DATE_SAMPLE]
     deduplicated = False
-    for name, regex, day, month in _DATE_FORMATS:
+    for name, regex, day, month in _formats_in_order(date_order):
         pattern = _DATE_PATTERNS[name]
         if not all(pattern.fullmatch(v) for v in sample):
             continue
@@ -846,7 +880,8 @@ def _text_dates(s: pd.Series) -> tuple[str, pd.Series] | None:
         assert first is not None
         stamps = _read_dates(values, first, name, regex, day, month)
         if stamps is not None:
-            return name, stamps
+            ambiguous = name in SWAPPED_DATE_FORMATS and _reads_swapped([m for m in matches if m])
+            return name, stamps, ambiguous
     return None
 
 
@@ -854,7 +889,7 @@ def _date_text(stamp: pd.Timestamp, with_time: bool) -> str:
     return stamp.isoformat() if with_time else stamp.date().isoformat()
 
 
-def detect_date_columns(df: pd.DataFrame) -> list[DateInfo]:
+def detect_date_columns(df: pd.DataFrame, date_order: str = DEFAULT_DATE_ORDER) -> list[DateInfo]:
     """Return the columns of *df* that hold dates, with their earliest and latest date.
 
     A column holds dates when its dtype is a datetime one, when it holds Python
@@ -862,12 +897,17 @@ def detect_date_columns(df: pd.DataFrame) -> list[DateInfo]:
     one of the supported formats: ``YYYY-MM-DD`` (ISO 8601, with an optional time
     zone), ``YYYY/MM/DD``, ``DD/MM/YYYY``, ``MM/DD/YYYY``, ``DD-MM-YYYY``,
     ``MM-DD-YYYY`` and ``DD.MM.YYYY``, each optionally followed by a time.  When
-    every value reads both day first and month first, it is read day first.
-    Times in a time zone are converted to UTC.
+    every value reads both day first and month first, giving other dates
+    (``01/02/2024``), the column is read in *date_order*: ``"dmy"`` (day first, the
+    default) or ``"mdy"`` (month first), and its ``DateInfo.ambiguous`` is true.
+    Dotted dates are always read day first.  Times in a time zone are converted to
+    UTC.
     """
+    _check_date_order(date_order)
     results: list[DateInfo] = []
     for col, s in df.items():
         fmt: str | None = None
+        ambiguous = False
         if pd.api.types.is_datetime64_any_dtype(s):
             stamps = s.dropna()
         elif pd.api.types.is_object_dtype(s) and pd.api.types.infer_dtype(s, skipna=True) in (
@@ -883,10 +923,10 @@ def detect_date_columns(df: pd.DataFrame) -> list[DateInfo]:
                 except (ValueError, TypeError):
                     continue
         else:
-            found = _text_dates(s) if not _has_unhashable(s) else None
+            found = _text_dates(s, date_order) if not _has_unhashable(s) else None
             if found is None:
                 continue
-            fmt, stamps = found
+            fmt, stamps, ambiguous = found
         if not len(stamps):
             continue
         with_time = stamps.dt.tz is not None or bool((stamps != stamps.dt.normalize()).any())
@@ -896,9 +936,15 @@ def detect_date_columns(df: pd.DataFrame) -> list[DateInfo]:
                 format=fmt,
                 min=_date_text(stamps.min(), with_time),
                 max=_date_text(stamps.max(), with_time),
+                ambiguous=ambiguous,
             )
         )
     return results
+
+
+def _check_date_order(date_order: str) -> None:
+    if date_order not in DATE_ORDERS:
+        raise ValueError(f"date_order must be one of {', '.join(DATE_ORDERS)}, got {date_order!r}")
 
 
 def compute_basic_stats(df: pd.DataFrame) -> list[ColumnStats]:
@@ -1120,6 +1166,7 @@ def analyze(
     z_threshold: float = DEFAULT_Z_THRESHOLD,
     quasi_constant_threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
     duplicate_cols: list[str] | None = None,
+    date_order: str = DEFAULT_DATE_ORDER,
 ) -> AnalysisResult:
     """Run the full analysis pipeline on *df* and return an ``AnalysisResult``.
 
@@ -1139,7 +1186,9 @@ def analyze(
     are compared by content for duplicate detection and left out of class
     imbalance and categorical statistics; *target* cannot be one of them.
     Columns holding dates (see :func:`detect_date_columns`) are left out of
-    categorical statistics and automatic class-imbalance detection.
+    categorical statistics and automatic class-imbalance detection.  A column
+    of dates that read both day first and month first (``01/02/2024``) is read
+    in *date_order*: ``"dmy"`` (day first, the default) or ``"mdy"``.
 
     Thresholds: a class is imbalanced when minority/majority count ratio is
     below *imbalance_threshold* (0 < t <= 1); automatic imbalance detection only
@@ -1166,6 +1215,7 @@ def analyze(
         raise ValueError(
             f"quasi_constant_threshold must be in (0, 1], got {quasi_constant_threshold}"
         )
+    _check_date_order(date_order)
     logger.info("Starting analysis …")
     names, renames = unique_column_names(df.columns)
     if renames:
@@ -1210,7 +1260,7 @@ def analyze(
         raise ValueError(f"Target column contains nested values (lists or objects): {target}")
     if nested:
         logger.info("Columns with nested values: %s", nested)
-    date_columns = detect_date_columns(work)
+    date_columns = detect_date_columns(work, date_order=date_order)
     value_counts: ValueCountsCache = {}  # computed once for constant and categorical columns
     # Dates are not classes: left out of automatic class-imbalance detection.
     dates = {d.column for d in date_columns}

@@ -7,6 +7,7 @@ import os
 import pandas as pd
 
 from dataset_inspector.analyzer import (
+    DEFAULT_DATE_ORDER,
     DEFAULT_ENCODING,
     DEFAULT_IMBALANCE_THRESHOLD,
     DEFAULT_IQR_FACTOR,
@@ -33,6 +34,7 @@ def inspect(
     iqr_factor: float = DEFAULT_IQR_FACTOR,
     z_threshold: float = DEFAULT_Z_THRESHOLD,
     quasi_constant_threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
+    date_order: str = DEFAULT_DATE_ORDER,
     sep: str = DEFAULT_SEP,
     encoding: str = DEFAULT_ENCODING,
     format: str | None = None,
@@ -65,6 +67,11 @@ def inspect(
     same values in them, whatever their other columns (``None``: every column
     that is not ignored).
 
+    *date_order* is how to read a column of dates written as text that read both
+    day first and month first (``01/02/2024``): ``"dmy"`` (day first, the
+    default) or ``"mdy"`` (month first).  Such a column has
+    ``DateInfo.ambiguous`` set.
+
     Repeated column names are renamed as pandas renames a repeated CSV header
     (``a``, ``a.1``, ``a.2``…), with a ``UserWarning``; *target*,
     *ignore_cols* and *duplicate_cols* name the first such column.
@@ -75,7 +82,7 @@ def inspect(
     Raises:
         ValueError: unknown *target*, *ignore_cols* or *duplicate_cols* column, a
             *duplicate_cols* column also in *ignore_cols*, invalid threshold,
-            unknown *anomaly_method* or *format*, *target* column with nested
+            unknown *anomaly_method*, *format* or *date_order*, *target* column with nested
             values, or a file whose content cannot be read (not valid CSV, JSON
             or Parquet, not one object per row, damaged compressed file).
             ``UnicodeDecodeError``, a subclass, when the file is not valid
@@ -101,4 +108,5 @@ def inspect(
         z_threshold=z_threshold,
         quasi_constant_threshold=quasi_constant_threshold,
         duplicate_cols=duplicate_cols,
+        date_order=date_order,
     )

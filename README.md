@@ -71,6 +71,9 @@ python -m dataset_inspector --input data.csv --keep-id-cols  # disable the autom
 # (columns given here are compared even when they look like identifiers)
 python -m dataset_inspector --input data.csv --duplicate-cols user_id,date
 
+# Read dates like 01/02/2024 month first (US) instead of day first
+python -m dataset_inspector --input data.csv --date-order mdy
+
 # Tune detection thresholds (defaults shown)
 python -m dataset_inspector --input data.csv \
     --imbalance-threshold 0.4 \
@@ -118,8 +121,16 @@ one of these formats, the same for the whole column:
 | `DD.MM.YYYY` | `31.01.2024 08:15` |
 
 A time may follow the date (`HH:MM`, `HH:MM:SS`, `HH:MM:SS.fraction`); only ISO 8601 dates may
-end with a time zone (`Z`, `+01:00`), and times in a time zone are converted to UTC. When every
-value reads both day first and month first (`01/02/2024`), the column is read **day first**.
+end with a time zone (`Z`, `+01:00`), and times in a time zone are converted to UTC.
+
+When every value of a column reads both day first and month first, giving other dates
+(`01/02/2024`, `03/04/2024`: monthly data dated the 1st often does), the format cannot be told
+from the data. The column is read in the order set by `--date-order` (`date_order=` in
+Python): `dmy`, day first, by default, or `mdy`, month first. The report flags it as
+**ambiguous**, and so does `DateInfo.ambiguous` (`ambiguous` in the JSON report). One value
+that reads one way only (`25/04/2024`) is enough to tell the format, whatever `--date-order`.
+Dotted dates (`DD.MM.YYYY`) are always read day first.
+
 The report gives each date column's format and its earliest and latest date; date columns are
 left out of automatic class-imbalance detection (a date is not a class), unless given as
 `--target`. Ignored columns are not checked.
@@ -203,7 +214,7 @@ result.duplicate_pairs  # [(first_row, duplicate_row), ...]
 result.anomalies  # [AnomalyInfo(column='income', row_indices=[4, 9], method='iqr'), ...]
 result.class_imbalance  # [ImbalanceInfo(column='label', value_counts={'a': 9, 'b': 1}, ...)]
 result.ignored_columns  # {'id': 'id-like'}
-result.date_columns  # [DateInfo(column='signup', format='DD/MM/YYYY', min='2021-03-01', max='2024-12-31')]
+result.date_columns  # [DateInfo(column='signup', format='DD/MM/YYYY', min='2021-03-01', max='2024-12-31', ambiguous=False)]
 result.constant_columns  # [ConstantInfo(column='country', value='FR', count=998, percentage=99.8, distinct=2)]
 result.to_dict()  # plain dict
 result.to_json("report.json")  # strict JSON, also returned as a string
@@ -216,7 +227,7 @@ result.failed_checks(max_missing=5, max_duplicates=0.1)  # same as --max-missing
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
 `ignore_cols`, `auto_ignore_ids`, `duplicate_cols`, `imbalance_threshold`, `max_categories`,
-`iqr_factor`, `z_threshold`, `quasi_constant_threshold`, plus `format`, `sep` and `encoding` to
+`iqr_factor`, `z_threshold`, `quasi_constant_threshold`, `date_order`, plus `format`, `sep` and `encoding` to
 read a file (ignored for a DataFrame).
 A CSV file that looks read with the wrong separator emits a `UserWarning`, and so do repeated
 column names (see "Input formats").
