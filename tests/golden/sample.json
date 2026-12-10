@@ -92,5 +92,6 @@
     }
   ],
   "constant_columns": [],
-  "date_columns": []
+  "date_columns": [],
+  "duplicate_cols": null
 }

@@ -27,6 +27,7 @@ def inspect(
     anomaly_method: str = "iqr",
     ignore_cols: list[str] | None = None,
     auto_ignore_ids: bool = True,
+    duplicate_cols: list[str] | None = None,
     imbalance_threshold: float = DEFAULT_IMBALANCE_THRESHOLD,
     max_categories: int = DEFAULT_MAX_CATEGORIES,
     iqr_factor: float = DEFAULT_IQR_FACTOR,
@@ -60,15 +61,20 @@ def inspect(
     Row numbers in the result are 0-based positions among the data rows: for a
     CSV file the header is excluded, and for JSON Lines blank lines are skipped.
 
+    *duplicate_cols* finds duplicate rows on these columns only: rows with the
+    same values in them, whatever their other columns (``None``: every column
+    that is not ignored).
+
     Repeated column names are renamed as pandas renames a repeated CSV header
-    (``a``, ``a.1``, ``a.2``…), with a ``UserWarning``; *target* and
-    *ignore_cols* name the first such column.
+    (``a``, ``a.1``, ``a.2``…), with a ``UserWarning``; *target*,
+    *ignore_cols* and *duplicate_cols* name the first such column.
 
     These exception types are part of the public contract (see "Stability" in
     the README); their messages are not.
 
     Raises:
-        ValueError: unknown *target* or *ignore_cols* column, invalid threshold,
+        ValueError: unknown *target*, *ignore_cols* or *duplicate_cols* column, a
+            *duplicate_cols* column also in *ignore_cols*, invalid threshold,
             unknown *anomaly_method* or *format*, *target* column with nested
             values, or a file whose content cannot be read (not valid CSV, JSON
             or Parquet, not one object per row, damaged compressed file).
@@ -94,4 +100,5 @@ def inspect(
         iqr_factor=iqr_factor,
         z_threshold=z_threshold,
         quasi_constant_threshold=quasi_constant_threshold,
+        duplicate_cols=duplicate_cols,
     )

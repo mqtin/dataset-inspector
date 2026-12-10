@@ -126,6 +126,8 @@ class AnalysisResult:
     ignored_columns: dict[str, str] = field(default_factory=dict)  # column -> reason
     constant_columns: list[ConstantInfo] = field(default_factory=list)
     date_columns: list[DateInfo] = field(default_factory=list)
+    # Columns compared to find duplicate rows; None: every column that is not ignored
+    duplicate_cols: list[str] | None = None
 
     # ----- convenience helpers ----- #
     def print_report(self, file: TextIO | None = None) -> None:
@@ -211,6 +213,7 @@ class AnalysisResult:
             "anomalies": [{**vars(a), "count": len(a.row_indices)} for a in self.anomalies],
             "constant_columns": [vars(c) for c in self.constant_columns],
             "date_columns": [vars(d) for d in self.date_columns],
+            "duplicate_cols": self.duplicate_cols,
         }
 
 
@@ -1058,6 +1061,7 @@ def analyze(
     iqr_factor: float = DEFAULT_IQR_FACTOR,
     z_threshold: float = DEFAULT_Z_THRESHOLD,
     quasi_constant_threshold: float = DEFAULT_QUASI_CONSTANT_THRESHOLD,
+    duplicate_cols: list[str] | None = None,
 ) -> AnalysisResult:
     """Run the full analysis pipeline on *df* and return an ``AnalysisResult``.
 
@@ -1066,6 +1070,12 @@ def analyze(
     statistics, anomaly detection, automatic class-imbalance detection and the
     constant-column check.
     They are still listed in dtypes and checked for missing values.
+
+    *duplicate_cols* restricts duplicate detection to these columns: rows are
+    duplicates when they have the same values in them, whatever their other
+    columns.  They cannot be in *ignore_cols*, and are not ignored when they
+    look like identifiers (a repeated key is a duplicate).  ``None`` or an empty
+    list compares every column that is not ignored.
 
     Columns holding nested values (lists, objects, as read from JSON or Parquet)
     are compared by content for duplicate detection and left out of class
@@ -1083,7 +1093,8 @@ def analyze(
 
     Repeated column names (same text) are made unique as pandas does for a CSV
     header (``a``, ``a.1``…, see :func:`unique_column_names`), with a
-    ``UserWarning``: *target* and *ignore_cols* name the first such column.
+    ``UserWarning``: *target*, *ignore_cols* and *duplicate_cols* name the first
+    such column.
     """
     if not 0 < imbalance_threshold <= 1:
         raise ValueError(f"imbalance_threshold must be in (0, 1], got {imbalance_threshold}")
@@ -1111,6 +1122,15 @@ def analyze(
         raise ValueError(f"Target column not found in dataset: {target}")
     if target is not None and target in (ignore_cols or []):
         raise ValueError(f"Target column cannot be ignored: {target}")
+    subset = list(dict.fromkeys(duplicate_cols or []))  # without repeats, in order
+    unknown = [c for c in subset if c not in df.columns]
+    if unknown:
+        raise ValueError(
+            f"Columns to compare for duplicates not found in dataset: {', '.join(unknown)}"
+        )
+    clash = [c for c in subset if c in (ignore_cols or [])]
+    if clash:
+        raise ValueError(f"Columns to compare for duplicates cannot be ignored: {', '.join(clash)}")
     ignored: dict[Any, str] = {}  # column, as named in df -> reason
     unknown = [c for c in ignore_cols or [] if c not in df.columns]
     if unknown:
@@ -1119,7 +1139,7 @@ def analyze(
         ignored[col] = "user"
     if auto_ignore_ids:
         for col in detect_id_columns(df):
-            if col != target:
+            if col != target and col not in subset:
                 ignored.setdefault(col, "id-like")
     if ignored:
         logger.info("Ignoring columns: %s", ignored)
@@ -1135,7 +1155,7 @@ def analyze(
     date_columns = detect_date_columns(work)
     # Dates are not classes: left out of automatic class-imbalance detection.
     not_classes = set(nested) | {d.column for d in date_columns if d.column != target}
-    dup_count, dup_pairs = detect_duplicates(work)
+    dup_count, dup_pairs = detect_duplicates(work.loc[:, subset] if subset else work)
     # ±inf values make numpy emit RuntimeWarnings; results are NaN and reported as such.
     with np.errstate(invalid="ignore", divide="ignore"):
         basic_stats = compute_basic_stats(work)
@@ -1161,4 +1181,5 @@ def analyze(
             work, threshold=quasi_constant_threshold, target=target
         ),
         date_columns=date_columns,
+        duplicate_cols=[str(c) for c in subset] or None,
     )

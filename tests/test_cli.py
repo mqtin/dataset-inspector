@@ -332,3 +332,21 @@ def test_cli_date_columns_in_report(tmp_path, capsys):
     csv.write_text("day,x\n31/01/2024,1\n15/03/2023,2\n")
     main(["--input", str(csv)])
     assert "day: 2023-03-15 → 2024-01-31  (text, DD/MM/YYYY)" in capsys.readouterr().out
+
+
+def test_cli_duplicate_cols(tmp_path, capsys):
+    csv = tmp_path / "d.csv"
+    csv.write_text("user,day,v\n1,a,1\n2,a,2\n1,a,3\n")
+    out_path = tmp_path / "r.json"
+    main(["--input", str(csv), "--duplicate-cols", "user, day", "--json", str(out_path)])
+    out = capsys.readouterr().out
+    assert "Compared on columns: user, day" in out
+    assert "row 2 is a duplicate of row 0" in out
+    assert json.loads(out_path.read_text())["duplicate_cols"] == ["user", "day"]
+
+
+def test_cli_duplicate_cols_unknown_column_errors(sample_csv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--input", str(sample_csv), "--duplicate-cols", "nope"])
+    assert exc.value.code == 1
+    assert "nope" in capsys.readouterr().err

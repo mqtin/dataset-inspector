@@ -24,6 +24,11 @@ uses [Semantic Versioning](https://semver.org/).
   `AnalysisResult.date_columns` (a list of the new `DateInfo`: `column`, `format`, `min`,
   `max`) and in the `date_columns` key of the JSON report. Values that read both day first and
   month first are read day first. See "Date columns" in the README.
+- `--duplicate-cols COLS` (and `duplicate_cols=` in `inspect()`): find duplicate rows on these
+  columns only, rows with the same values in them whatever their other columns. They cannot be
+  in `--ignore-cols`, and are compared even when they look like identifiers. The report and the
+  new `duplicate_cols` key of the JSON report (and `AnalysisResult.duplicate_cols`) give the
+  columns compared, `null` (`None`) for every column that is not ignored.
 
 ### Changed
 - Date columns are left out of automatic class-imbalance detection: a text column of at most

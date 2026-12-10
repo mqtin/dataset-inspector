@@ -69,6 +69,7 @@ def test_inspect_signature():
         ("anomaly_method", kw, "iqr"),
         ("ignore_cols", kw, None),
         ("auto_ignore_ids", kw, True),
+        ("duplicate_cols", kw, None),
         ("imbalance_threshold", kw, 0.4),
         ("max_categories", kw, 20),
         ("iqr_factor", kw, 1.5),
@@ -97,6 +98,7 @@ def test_inspect_signature():
                 "ignored_columns",
                 "constant_columns",
                 "date_columns",
+                "duplicate_cols",
             ],
         ),
         (ColumnStats, ["column", "mean", "std", "min", "max", "median", "q25", "q75"]),
@@ -151,6 +153,7 @@ def test_cli_options():
         "--z-threshold",
         "--quasi-constant-threshold",
         "--ignore-cols",
+        "--duplicate-cols",
         "--keep-id-cols",
         "--json",
         "--fail-on",
@@ -225,6 +228,7 @@ def test_schema_is_shipped_and_valid():
             ),
             id="date-columns",
         ),
+        pytest.param(lambda s: inspect(s, duplicate_cols=["city", "label"]), id="duplicate-cols"),
     ],
 )
 def test_json_report_matches_schema(sample_csv, result):

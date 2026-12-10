@@ -207,6 +207,14 @@ def build_parser() -> argparse.ArgumentParser:
         "anomalies, class-imbalance and constant-column checks (e.g. 'id,timestamp').",
     )
     parser.add_argument(
+        "--duplicate-cols",
+        default="",
+        metavar="COLS",
+        help="Comma-separated columns to compare to find duplicate rows: rows with the same "
+        "values in them are duplicates, whatever their other columns (e.g. 'user_id,date'). "
+        "Default: every column that is not ignored.",
+    )
+    parser.add_argument(
         "--keep-id-cols",
         action="store_true",
         help="Do not automatically ignore identifier-like columns (id, user_id, …).",
@@ -298,6 +306,7 @@ def main(argv: list[str] | None = None) -> None:
     _print_warnings(caught)
 
     ignore_cols = [c.strip() for c in args.ignore_cols.split(",") if c.strip()]
+    duplicate_cols = [c.strip() for c in args.duplicate_cols.split(",") if c.strip()]
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", UserWarning)
@@ -312,6 +321,7 @@ def main(argv: list[str] | None = None) -> None:
                 iqr_factor=args.iqr_factor,
                 z_threshold=args.z_threshold,
                 quasi_constant_threshold=args.quasi_constant_threshold,
+                duplicate_cols=duplicate_cols or None,
             )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)

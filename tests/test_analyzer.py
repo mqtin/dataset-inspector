@@ -509,3 +509,57 @@ def test_date_columns_left_out_of_class_imbalance():
 def test_date_columns_skip_ignored_columns():
     data = pd.DataFrame({"day": ["2024-01-01", "2024-01-02"], "x": [1, 2]})
     assert analyze(data, ignore_cols=["day"]).date_columns == []
+
+
+# --- duplicates on a subset of columns --------------------------------------
+
+
+def test_duplicates_on_a_subset_of_columns():
+    data = pd.DataFrame({"user": [1, 2, 1, 1], "day": ["a", "a", "a", "b"], "v": [1, 2, 3, 4]})
+    assert analyze(data).duplicate_row_count == 0
+    result = analyze(data, duplicate_cols=["user", "day"])
+    assert result.duplicate_pairs == [(0, 2)]
+    assert result.duplicate_cols == ["user", "day"]
+    assert analyze(data, duplicate_cols=["user"]).duplicate_pairs == [(0, 2), (0, 3)]
+
+
+def test_duplicate_cols_none_or_empty_compares_every_column():
+    data = pd.DataFrame({"a": [1, 1], "b": [2, 3]})
+    for value in (None, []):
+        result = analyze(data, duplicate_cols=value)
+        assert (result.duplicate_row_count, result.duplicate_cols) == (0, None)
+
+
+def test_duplicate_cols_repeats_are_dropped():
+    data = pd.DataFrame({"a": [1, 1], "b": [2, 3]})
+    assert analyze(data, duplicate_cols=["a", "a"]).duplicate_cols == ["a"]
+
+
+def test_duplicate_cols_keep_identifier_columns():
+    # user_id looks like an identifier and is unique: ignored, unless it is compared.
+    data = pd.DataFrame({"user_id": [1, 2, 3], "x": [5, 5, 5]})
+    assert analyze(data).ignored_columns == {"user_id": "id-like"}
+    result = analyze(data, duplicate_cols=["user_id"])
+    assert result.ignored_columns == {}
+    assert result.duplicate_row_count == 0
+
+
+def test_duplicate_cols_unknown_or_ignored_column_raises():
+    data = pd.DataFrame({"a": [1, 1], "b": [2, 3]})
+    with pytest.raises(ValueError, match="not found"):
+        analyze(data, duplicate_cols=["a", "nope"])
+    with pytest.raises(ValueError, match="cannot be ignored"):
+        analyze(data, duplicate_cols=["a"], ignore_cols=["a"])
+
+
+def test_duplicate_cols_name_the_first_repeated_column():
+    data = pd.DataFrame([[1, 1], [1, 2]], columns=["a", "a"])
+    with pytest.warns(UserWarning):
+        assert analyze(data, duplicate_cols=["a"]).duplicate_pairs == [(0, 1)]
+    with pytest.warns(UserWarning):
+        assert analyze(data, duplicate_cols=["a.1"]).duplicate_pairs == []
+
+
+def test_duplicate_cols_compare_nested_values_by_content():
+    data = pd.DataFrame({"tags": [["x"], ["x"], ["y"]], "v": [1, 2, 3]})
+    assert analyze(data, duplicate_cols=["tags"]).duplicate_pairs == [(0, 1)]

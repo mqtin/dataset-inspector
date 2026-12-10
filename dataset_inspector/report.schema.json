@@ -16,7 +16,8 @@
     "class_imbalance",
     "anomalies",
     "constant_columns",
-    "date_columns"
+    "date_columns",
+    "duplicate_cols"
   ],
   "properties": {
     "schema_version": { "const": 2 },
@@ -66,7 +67,11 @@
         }
       }
     },
-    "duplicate_row_count": { "type": "integer", "minimum": 0 },
+    "duplicate_row_count": {
+      "description": "Duplicate rows: rows equal to an earlier one on the columns compared (see duplicate_cols).",
+      "type": "integer",
+      "minimum": 0
+    },
     "ignored_columns": {
       "description": "Column -> reason it was excluded from duplicates, statistics, anomalies, class imbalance and constant columns: 'user' (--ignore-cols) or 'id-like' (detected identifier). New reasons can be added in a minor release: handle the ones you don't know.",
       "type": "object",
@@ -170,6 +175,12 @@
           "max": { "description": "Latest date, same form as min.", "type": "string" }
         }
       }
+    },
+    "duplicate_cols": {
+      "description": "Columns compared to find duplicate rows (--duplicate-cols), or null: every column that is not ignored.",
+      "type": ["array", "null"],
+      "items": { "type": "string" },
+      "minItems": 1
     }
   },
   "$defs": {

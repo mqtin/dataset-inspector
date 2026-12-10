@@ -21,7 +21,7 @@ common issues before training ML models.
 - **Input formats** – CSV, JSON, JSON Lines and Parquet, chosen from the file extension
 - **Basic statistics** – mean, std, min, max, median, quartiles for every numeric column
 - **Missing values** – per-column count and percentage
-- **Duplicate rows** – exact duplicate detection
+- **Duplicate rows** – exact duplicate detection, on every column or on the ones you choose
 - **Identifier columns** – `id`, `user_id`, `userId`… are detected and excluded from duplicates, stats and anomalies
 - **Class imbalance** – minority/majority ratio check for categorical columns
 - **Date columns** – datetime columns and text columns holding dates (`2024-01-31`,
@@ -64,6 +64,10 @@ python -m dataset_inspector --input export.txt --format jsonl  # when the extens
 # Exclude columns from the checks (identifier columns are excluded automatically)
 python -m dataset_inspector --input data.csv --ignore-cols timestamp,source
 python -m dataset_inspector --input data.csv --keep-id-cols  # disable the automatic exclusion
+
+# Find duplicates on some columns only: rows with the same user and date, whatever the rest
+# (columns given here are compared even when they look like identifiers)
+python -m dataset_inspector --input data.csv --duplicate-cols user_id,date
 
 # Tune detection thresholds (defaults shown)
 python -m dataset_inspector --input data.csv \
@@ -208,8 +212,9 @@ result.failed_checks(max_missing=5, max_duplicates=0.1)  # same as --max-missing
 ```
 
 `inspect()` takes the same options as the CLI, as keyword arguments: `target`, `anomaly_method`,
-`ignore_cols`, `auto_ignore_ids`, `imbalance_threshold`, `max_categories`, `iqr_factor`,
-`z_threshold`, `quasi_constant_threshold`, plus `format`, `sep` and `encoding` to read a file (ignored for a DataFrame).
+`ignore_cols`, `auto_ignore_ids`, `duplicate_cols`, `imbalance_threshold`, `max_categories`,
+`iqr_factor`, `z_threshold`, `quasi_constant_threshold`, plus `format`, `sep` and `encoding` to
+read a file (ignored for a DataFrame).
 A CSV file that looks read with the wrong separator emits a `UserWarning`, and so do repeated
 column names (see "Input formats").
 
